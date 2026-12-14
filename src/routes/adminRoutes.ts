@@ -1,0 +1,1215 @@
+import express from 'express';
+import { desc, eq, sql } from 'drizzle-orm';
+import { db } from '../db/index.ts';
+import {
+  appSettings,
+  auditLogs,
+  banners,
+  deposits,
+  notifications,
+  officialLinks,
+  paymentMethods,
+  referrals,
+  scoreHistory,
+  submissions,
+  supportTickets,
+  tasks,
+  ticketMessages,
+  transactions,
+  users,
+  withdrawals,
+} from '../db/schema.ts';
+import { DEFAULT_SETTINGS, getPlatformSettings } from '../db/seed.ts';
+import { ROLES, type AppRole } from '../lib/rbac.ts';
+import { adjustUserScore, creditApprovedSubmission } from '../lib/wallet.ts';
+import {
+  requireAdminPanel,
+  requireAuth,
+  requirePermission,
+  type AuthRequest,
+} from '../middleware/auth.ts';
+
+async function logAdminAction(
+  req: AuthRequest,
+  action: string,
+  targetType: string,
+  targetId: string | number,
+  detailsJson: Record<string, unknown> = {},
+) {
+  try {
+    await db.insert(auditLogs).values({
+      actorUserId: req.dbUser?.id ?? null,
+      actorEmail: req.dbUser?.email || req.dbUser?.telegramUsername || '',
+      actorRole: req.dbUser?.role || 'Unknown',
+      action,
+      targetType,
+      targetId: String(targetId),
+      detailsJson,
+      ipAddress: req.ip || '',
+    });
+  } catch (err) {
+    console.error('Audit log insert failed:', err);
+  }
+}
+
+export function createAdminRouter() {
+  const router = express.Router();
+
+  router.use(requireAuth, requireAdminPanel);
+
+  // Dashboard Overview & Reports
+  router.get(
+    '/overview',
+    requirePermission('dashboard:view'),
+    async (_req: AuthRequest, res) => {
+      try {
+        const [
+          userStats,
+          taskStats,
+          pendingSubCount,
+          pendingDepCount,
+          pendingWdCount,
+          openTicketCount,
+          recentAudit,
+        ] = await Promise.all([
+          db
+            .select({
+              totalUsers: sql<number>`count(*)::int`,
+              totalWallets: sql<number>`coalesce(sum(${users.walletBalance}), 0)::float`,
+              totalEarnings: sql<number>`coalesce(sum(${users.totalEarnings}), 0)::float`,
+              suspendedUsers: sql<number>`count(*) filter (where ${users.isSuspended} = true)::int`,
+            })
+            .from(users),
+          db
+            .select({
+              totalTasks: sql<number>`count(*)::int`,
+              activeTasks: sql<number>`count(*) filter (where ${tasks.status} = 'active')::int`,
+              userJobs: sql<number>`count(*) filter (where ${tasks.isUserJob} = true)::int`,
+            })
+            .from(tasks),
+          db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(submissions)
+            .where(eq(submissions.status, 'needs_review')),
+          db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(deposits)
+            .where(eq(deposits.status, 'pending')),
+          db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(withdrawals)
+            .where(eq(withdrawals.status, 'pending')),
+          db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(supportTickets)
+            .where(eq(supportTickets.status, 'open')),
+          db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(20),
+        ]);
+
+        res.json({
+          metrics: {
+            totalUsers: userStats[0]?.totalUsers || 0,
+            suspendedUsers: userStats[0]?.suspendedUsers || 0,
+            totalWallets: Number((userStats[0]?.totalWallets || 0).toFixed(2)),
+            totalPaidOut: Number((userStats[0]?.totalEarnings || 0).toFixed(2)),
+            totalTasks: taskStats[0]?.totalTasks || 0,
+            activeTasks: taskStats[0]?.activeTasks || 0,
+            userJobs: taskStats[0]?.userJobs || 0,
+            pendingReviews: pendingSubCount[0]?.count || 0,
+            pendingDeposits: pendingDepCount[0]?.count || 0,
+            pendingWithdrawals: pendingWdCount[0]?.count || 0,
+            openTickets: openTicketCount[0]?.count || 0,
+          },
+          recentAudit,
+        });
+      } catch (error) {
+        console.error('Admin overview error:', error);
+        res.status(500).json({ error: 'Failed to load admin overview.' });
+      }
+    },
+  );
+
+  // User Management, Roles & Honor/Trust Score
+  router.get('/users', requirePermission('users:manage'), async (_req, res) => {
+    try {
+      const rows = await db.select().from(users).orderBy(desc(users.createdAt)).limit(200);
+      res.json({ users: rows });
+    } catch (error) {
+      console.error('Admin users list error:', error);
+      res.status(500).json({ error: 'Failed to load users.' });
+    }
+  });
+
+  router.patch('/users/:id/role', requirePermission('roles:manage'), async (req: AuthRequest, res) => {
+    try {
+      const targetId = Number(req.params['id']);
+      const { role } = req.body as { role?: string };
+      if (!role || !ROLES.includes(role as AppRole)) {
+        res.status(400).json({ error: 'Invalid role selected.' });
+        return;
+      }
+      const [updated] = await db
+        .update(users)
+        .set({ role, updatedAt: new Date() })
+        .where(eq(users.id, targetId))
+        .returning();
+      if (!updated) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+      await logAdminAction(req, 'UPDATE_USER_ROLE', 'user', targetId, { role });
+      res.json({ user: updated });
+    } catch (error) {
+      console.error('Update role error:', error);
+      res.status(500).json({ error: 'Failed to update role.' });
+    }
+  });
+
+  router.patch(
+    '/users/:id/suspend',
+    requirePermission('users:manage'),
+    async (req: AuthRequest, res) => {
+      try {
+        const targetId = Number(req.params['id']);
+        const { isSuspended, reason } = req.body as { isSuspended?: boolean; reason?: string };
+        const [updated] = await db
+          .update(users)
+          .set({
+            isSuspended: Boolean(isSuspended),
+            suspendReason: isSuspended ? (reason || 'Suspended by admin').slice(0, 300) : '',
+            updatedAt: new Date(),
+          })
+          .where(eq(users.id, targetId))
+          .returning();
+        if (!updated) {
+          res.status(404).json({ error: 'User not found.' });
+          return;
+        }
+        await logAdminAction(req, isSuspended ? 'SUSPEND_USER' : 'RESTORE_USER', 'user', targetId, {
+          reason,
+        });
+        res.json({ user: updated });
+      } catch (error) {
+        console.error('Suspend user error:', error);
+        res.status(500).json({ error: 'Failed to update user status.' });
+      }
+    },
+  );
+
+  router.post('/users/:id/score', requirePermission('users:manage'), async (req: AuthRequest, res) => {
+    try {
+      const targetId = Number(req.params['id']);
+      const { scoreType, delta, reset, reason } = req.body as {
+        scoreType?: 'honor' | 'trust';
+        delta?: number;
+        reset?: boolean;
+        reason?: string;
+      };
+      if (scoreType !== 'honor' && scoreType !== 'trust') {
+        res.status(400).json({ error: 'scoreType must be honor or trust.' });
+        return;
+      }
+      const cleanReason = (reason || 'Admin score adjustment').trim();
+
+      if (reset) {
+        const [u] = await db.select().from(users).where(eq(users.id, targetId)).limit(1);
+        if (!u) {
+          res.status(404).json({ error: 'User not found.' });
+          return;
+        }
+        const defaultVal = scoreType === 'honor' ? 100 : 50;
+        const currentVal = scoreType === 'honor' ? u.honorScore : u.trustScore;
+        const diff = defaultVal - currentVal;
+        const result = await adjustUserScore({
+          userId: targetId,
+          scoreType,
+          delta: diff,
+          reason: `Score reset to ${defaultVal}: ${cleanReason}`,
+          actorUserId: req.dbUser!.id,
+        });
+        await logAdminAction(req, 'RESET_SCORE', 'user', targetId, { scoreType, result, cleanReason });
+        res.json(result);
+        return;
+      }
+
+      const numDelta = Math.trunc(Number(delta));
+      if (!Number.isFinite(numDelta) || numDelta === 0) {
+        res.status(400).json({ error: 'Provide a non-zero integer delta.' });
+        return;
+      }
+      const result = await adjustUserScore({
+        userId: targetId,
+        scoreType,
+        delta: numDelta,
+        reason: cleanReason,
+        actorUserId: req.dbUser!.id,
+      });
+      await logAdminAction(req, 'ADJUST_SCORE', 'user', targetId, {
+        scoreType,
+        delta: numDelta,
+        result,
+        cleanReason,
+      });
+      res.json(result);
+    } catch (error) {
+      console.error('Adjust score error:', error);
+      res.status(500).json({ error: 'Failed to adjust user score.' });
+    }
+  });
+
+  router.get(
+    '/users/:id/score-history',
+    requirePermission('users:manage'),
+    async (req, res) => {
+      try {
+        const targetId = Number(req.params['id']);
+        const rows = await db
+          .select()
+          .from(scoreHistory)
+          .where(eq(scoreHistory.userId, targetId))
+          .orderBy(desc(scoreHistory.createdAt))
+          .limit(50);
+        res.json({ history: rows });
+      } catch (error) {
+        console.error('Score history error:', error);
+        res.status(500).json({ error: 'Failed to load score history.' });
+      }
+    },
+  );
+
+  // Task & User Job Management
+  router.get('/tasks', requirePermission('tasks:manage'), async (_req, res) => {
+    try {
+      const rows = await db.select().from(tasks).orderBy(desc(tasks.createdAt)).limit(200);
+      res.json({ tasks: rows });
+    } catch (error) {
+      console.error('Admin tasks list error:', error);
+      res.status(500).json({ error: 'Failed to load tasks.' });
+    }
+  });
+
+  router.post('/tasks', requirePermission('tasks:manage'), async (req: AuthRequest, res) => {
+    try {
+      const body = req.body as Partial<typeof tasks.$inferInsert>;
+      if (!body.title || !body.description || !body.platform || !body.targetUrl) {
+        res.status(400).json({ error: 'Title, description, platform, and targetUrl are required.' });
+        return;
+      }
+      const slots = Number(body.totalSlots || 100);
+      const [created] = await db
+        .insert(tasks)
+        .values({
+          title: body.title,
+          description: body.description,
+          instructions: body.instructions || body.description,
+          platform: body.platform,
+          category: body.category || 'Official',
+          reward: Number(body.reward || 0.5),
+          estimatedTime: body.estimatedTime || '2 min',
+          difficulty: body.difficulty || 'Easy',
+          targetUrl: body.targetUrl,
+          proofType: body.proofType || 'screenshot',
+          isAiVerified: body.isAiVerified ?? true,
+          isFeatured: body.isFeatured ?? false,
+          totalSlots: slots,
+          remainingSlots: slots,
+          status: body.status || 'active',
+          country: body.country || 'Global',
+          language: body.language || 'English',
+        })
+        .returning();
+      await logAdminAction(req, 'CREATE_TASK', 'task', created.id, { title: created.title });
+      res.json({ task: created });
+    } catch (error) {
+      console.error('Create admin task error:', error);
+      res.status(500).json({ error: 'Failed to create task.' });
+    }
+  });
+
+  router.patch('/tasks/:id', requirePermission('tasks:manage'), async (req: AuthRequest, res) => {
+    try {
+      const taskId = Number(req.params['id']);
+      const body = req.body as Partial<typeof tasks.$inferInsert>;
+      const [updated] = await db
+        .update(tasks)
+        .set({
+          ...(body.title !== undefined ? { title: body.title } : {}),
+          ...(body.status !== undefined ? { status: body.status } : {}),
+          ...(body.isFeatured !== undefined ? { isFeatured: body.isFeatured } : {}),
+          ...(body.reward !== undefined ? { reward: Number(body.reward) } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(tasks.id, taskId))
+        .returning();
+      if (!updated) {
+        res.status(404).json({ error: 'Task not found.' });
+        return;
+      }
+      await logAdminAction(req, 'UPDATE_TASK', 'task', taskId, body as Record<string, unknown>);
+      res.json({ task: updated });
+    } catch (error) {
+      console.error('Update task error:', error);
+      res.status(500).json({ error: 'Failed to update task.' });
+    }
+  });
+
+  router.delete('/tasks/:id', requirePermission('tasks:manage'), async (req: AuthRequest, res) => {
+    try {
+      const taskId = Number(req.params['id']);
+      const [updated] = await db
+        .update(tasks)
+        .set({ status: 'cancelled', updatedAt: new Date() })
+        .where(eq(tasks.id, taskId))
+        .returning();
+      if (!updated) {
+        res.status(404).json({ error: 'Task not found.' });
+        return;
+      }
+      await logAdminAction(req, 'ARCHIVE_TASK', 'task', taskId, {});
+      res.json({ ok: true });
+    } catch (error) {
+      console.error('Delete task error:', error);
+      res.status(500).json({ error: 'Failed to archive task.' });
+    }
+  });
+
+  // AI Review Queue & Submissions
+  router.get('/submissions', requirePermission('submissions:review'), async (_req, res) => {
+    try {
+      const rows = await db
+        .select({
+          submission: submissions,
+          taskTitle: tasks.title,
+          taskPlatform: tasks.platform,
+          taskReward: tasks.reward,
+          userName: users.displayName,
+          userEmail: users.email,
+          userHonorScore: users.honorScore,
+        })
+        .from(submissions)
+        .innerJoin(tasks, eq(submissions.taskId, tasks.id))
+        .innerJoin(users, eq(submissions.userId, users.id))
+        .orderBy(desc(submissions.createdAt))
+        .limit(150);
+      res.json({ submissions: rows });
+    } catch (error) {
+      console.error('Admin submissions list error:', error);
+      res.status(500).json({ error: 'Failed to load AI review queue.' });
+    }
+  });
+
+  router.post(
+    '/submissions/:id/review',
+    requirePermission('submissions:review'),
+    async (req: AuthRequest, res) => {
+      try {
+        const subId = Number(req.params['id']);
+        const { decision, note } = req.body as {
+          decision?: 'approved' | 'rejected';
+          note?: string;
+        };
+        if (decision !== 'approved' && decision !== 'rejected') {
+          res.status(400).json({ error: 'Decision must be approved or rejected.' });
+          return;
+        }
+        const [sub] = await db
+          .select()
+          .from(submissions)
+          .where(eq(submissions.id, subId))
+          .limit(1);
+        if (!sub) {
+          res.status(404).json({ error: 'Submission not found.' });
+          return;
+        }
+
+        if (decision === 'approved') {
+          const result = await creditApprovedSubmission({
+            submissionId: subId,
+            reviewerUserId: req.dbUser!.id,
+            reviewNote: note || 'Approved by admin reviewer',
+          });
+          await logAdminAction(req, 'APPROVE_SUBMISSION', 'submission', subId, { note });
+          res.json(result);
+          return;
+        }
+
+        if (sub.rewardCredited) {
+          res.status(400).json({ error: 'Cannot reject a submission whose reward was already credited.' });
+          return;
+        }
+
+        const [updated] = await db
+          .update(submissions)
+          .set({
+            status: 'rejected',
+            reviewedByUserId: req.dbUser!.id,
+            reviewNote: note || 'Rejected by admin reviewer',
+            reviewedAt: new Date(),
+          })
+          .where(eq(submissions.id, subId))
+          .returning();
+
+        await adjustUserScore({
+          userId: sub.userId,
+          scoreType: 'honor',
+          delta: -5,
+          reason: `Submission #${subId} rejected by reviewer: ${note || 'Policy mismatch'}`,
+          actorUserId: req.dbUser!.id,
+        });
+
+        await db.insert(notifications).values({
+          userId: sub.userId,
+          title: 'Submission Rejected',
+          body: note || 'Your task proof did not pass manual review.',
+          type: 'warning',
+        });
+
+        await logAdminAction(req, 'REJECT_SUBMISSION', 'submission', subId, { note });
+        res.json({ submission: updated });
+      } catch (error) {
+        console.error('Review submission error:', error);
+        res.status(500).json({ error: 'Failed to review submission.' });
+      }
+    },
+  );
+
+  // Deposits Management
+  router.get('/deposits', requirePermission('finance:manage'), async (_req, res) => {
+    try {
+      const rows = await db
+        .select({
+          deposit: deposits,
+          userName: users.displayName,
+          userEmail: users.email,
+        })
+        .from(deposits)
+        .innerJoin(users, eq(deposits.userId, users.id))
+        .orderBy(desc(deposits.createdAt))
+        .limit(150);
+      res.json({ deposits: rows });
+    } catch (error) {
+      console.error('Admin deposits error:', error);
+      res.status(500).json({ error: 'Failed to load deposits.' });
+    }
+  });
+
+  router.post(
+    '/deposits/:id/review',
+    requirePermission('finance:manage'),
+    async (req: AuthRequest, res) => {
+      try {
+        const depId = Number(req.params['id']);
+        const { decision, note } = req.body as {
+          decision?: 'approved' | 'rejected';
+          note?: string;
+        };
+        if (decision !== 'approved' && decision !== 'rejected') {
+          res.status(400).json({ error: 'Decision must be approved or rejected.' });
+          return;
+        }
+
+        const updated = await db.transaction(async (tx) => {
+          const [dep] = await tx.select().from(deposits).where(eq(deposits.id, depId)).limit(1);
+          if (!dep) throw new Error('NOT_FOUND');
+          if (dep.status !== 'pending') throw new Error('ALREADY_REVIEWED');
+
+          if (decision === 'approved') {
+            const [u] = await tx.select().from(users).where(eq(users.id, dep.userId)).limit(1);
+            const balBefore = Number(u.walletBalance);
+            const balAfter = Number((balBefore + Number(dep.amount)).toFixed(4));
+            await tx
+              .update(users)
+              .set({ walletBalance: balAfter, updatedAt: new Date() })
+              .where(eq(users.id, u.id));
+            await tx.insert(transactions).values({
+              userId: u.id,
+              type: 'deposit',
+              amount: Number(dep.amount),
+              balanceBefore: balBefore,
+              balanceAfter: balAfter,
+              referenceType: 'deposit',
+              referenceId: String(dep.id),
+              description: `Deposit approved (${dep.methodName} · TX ${dep.transactionId})`,
+            });
+            await tx.insert(notifications).values({
+              userId: u.id,
+              title: 'Deposit Credited',
+              body: `+$${Number(dep.amount).toFixed(2)} added to your wallet via ${dep.methodName}.`,
+              type: 'success',
+            });
+          } else {
+            await tx.insert(notifications).values({
+              userId: dep.userId,
+              title: 'Deposit Rejected',
+              body: note || `Deposit TX ${dep.transactionId} could not be verified.`,
+              type: 'warning',
+            });
+          }
+
+          const [resDep] = await tx
+            .update(deposits)
+            .set({
+              status: decision,
+              adminNote: note || '',
+              reviewedByUserId: req.dbUser!.id,
+              reviewedAt: new Date(),
+            })
+            .where(eq(deposits.id, dep.id))
+            .returning();
+          return resDep;
+        });
+
+        await logAdminAction(req, `DEPOSIT_${decision.toUpperCase()}`, 'deposit', depId, { note });
+        res.json({ deposit: updated });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : '';
+        if (msg === 'NOT_FOUND') {
+          res.status(404).json({ error: 'Deposit not found.' });
+          return;
+        }
+        if (msg === 'ALREADY_REVIEWED') {
+          res.status(400).json({ error: 'Deposit was already reviewed.' });
+          return;
+        }
+        console.error('Review deposit error:', error);
+        res.status(500).json({ error: 'Failed to review deposit.' });
+      }
+    },
+  );
+
+  // Withdrawals Management
+  router.get('/withdrawals', requirePermission('finance:manage'), async (_req, res) => {
+    try {
+      const rows = await db
+        .select({
+          withdrawal: withdrawals,
+          userName: users.displayName,
+          userEmail: users.email,
+          userHonorScore: users.honorScore,
+        })
+        .from(withdrawals)
+        .innerJoin(users, eq(withdrawals.userId, users.id))
+        .orderBy(desc(withdrawals.createdAt))
+        .limit(150);
+      res.json({ withdrawals: rows });
+    } catch (error) {
+      console.error('Admin withdrawals error:', error);
+      res.status(500).json({ error: 'Failed to load withdrawals.' });
+    }
+  });
+
+  router.post(
+    '/withdrawals/:id/review',
+    requirePermission('finance:manage'),
+    async (req: AuthRequest, res) => {
+      try {
+        const wdId = Number(req.params['id']);
+        const { decision, note } = req.body as {
+          decision?: 'approved' | 'rejected';
+          note?: string;
+        };
+        if (decision !== 'approved' && decision !== 'rejected') {
+          res.status(400).json({ error: 'Decision must be approved or rejected.' });
+          return;
+        }
+
+        const updated = await db.transaction(async (tx) => {
+          const [wd] = await tx
+            .select()
+            .from(withdrawals)
+            .where(eq(withdrawals.id, wdId))
+            .limit(1);
+          if (!wd) throw new Error('NOT_FOUND');
+          if (wd.status !== 'pending') throw new Error('ALREADY_REVIEWED');
+
+          if (decision === 'rejected') {
+            const [u] = await tx.select().from(users).where(eq(users.id, wd.userId)).limit(1);
+            const balBefore = Number(u.walletBalance);
+            const balAfter = Number((balBefore + Number(wd.amount)).toFixed(4));
+            await tx
+              .update(users)
+              .set({ walletBalance: balAfter, updatedAt: new Date() })
+              .where(eq(users.id, u.id));
+            await tx.insert(transactions).values({
+              userId: u.id,
+              type: 'admin_adjust',
+              amount: Number(wd.amount),
+              balanceBefore: balBefore,
+              balanceAfter: balAfter,
+              referenceType: 'withdrawal',
+              referenceId: String(wd.id),
+              description: `Refunded rejected withdrawal #${wd.id}`,
+            });
+            await tx.insert(notifications).values({
+              userId: u.id,
+              title: 'Withdrawal Rejected & Refunded',
+              body: note || `Withdrawal #${wd.id} was rejected and funds returned to wallet.`,
+              type: 'warning',
+            });
+          } else {
+            await tx.insert(notifications).values({
+              userId: wd.userId,
+              title: 'Withdrawal Paid',
+              body: `$${Number(wd.netAmount).toFixed(2)} sent via ${wd.methodName}.`,
+              type: 'success',
+            });
+          }
+
+          const [resWd] = await tx
+            .update(withdrawals)
+            .set({
+              status: decision,
+              adminNote: note || '',
+              reviewedByUserId: req.dbUser!.id,
+              reviewedAt: new Date(),
+            })
+            .where(eq(withdrawals.id, wd.id))
+            .returning();
+          return resWd;
+        });
+
+        await logAdminAction(req, `WITHDRAW_${decision.toUpperCase()}`, 'withdrawal', wdId, { note });
+        res.json({ withdrawal: updated });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : '';
+        if (msg === 'NOT_FOUND') {
+          res.status(404).json({ error: 'Withdrawal not found.' });
+          return;
+        }
+        if (msg === 'ALREADY_REVIEWED') {
+          res.status(400).json({ error: 'Withdrawal already reviewed.' });
+          return;
+        }
+        console.error('Review withdrawal error:', error);
+        res.status(500).json({ error: 'Failed to review withdrawal.' });
+      }
+    },
+  );
+
+  // Referrals Management
+  router.get('/referrals', requirePermission('referrals:manage'), async (_req, res) => {
+    try {
+      const rows = await db
+        .select({
+          referral: referrals,
+          referredName: users.displayName,
+          referredEmail: users.email,
+        })
+        .from(referrals)
+        .innerJoin(users, eq(referrals.referredUserId, users.id))
+        .orderBy(desc(referrals.createdAt))
+        .limit(150);
+      res.json({ referrals: rows });
+    } catch (error) {
+      console.error('Admin referrals error:', error);
+      res.status(500).json({ error: 'Failed to load referrals.' });
+    }
+  });
+
+  router.patch('/referrals/:id', requirePermission('referrals:manage'), async (req: AuthRequest, res) => {
+    try {
+      const refId = Number(req.params['id']);
+      const { status, fraudReason } = req.body as { status?: string; fraudReason?: string };
+      if (!status) {
+        res.status(400).json({ error: 'Status required.' });
+        return;
+      }
+      const [updated] = await db
+        .update(referrals)
+        .set({ status, fraudReason: fraudReason || '' })
+        .where(eq(referrals.id, refId))
+        .returning();
+      await logAdminAction(req, 'UPDATE_REFERRAL', 'referral', refId, { status, fraudReason });
+      res.json({ referral: updated });
+    } catch (error) {
+      console.error('Update referral error:', error);
+      res.status(500).json({ error: 'Failed to update referral.' });
+    }
+  });
+
+  // Support Management
+  router.get('/tickets', requirePermission('support:manage'), async (_req, res) => {
+    try {
+      const rows = await db
+        .select({
+          ticket: supportTickets,
+          userName: users.displayName,
+          userEmail: users.email,
+        })
+        .from(supportTickets)
+        .innerJoin(users, eq(supportTickets.userId, users.id))
+        .orderBy(desc(supportTickets.updatedAt))
+        .limit(150);
+      res.json({ tickets: rows });
+    } catch (error) {
+      console.error('Admin tickets error:', error);
+      res.status(500).json({ error: 'Failed to load tickets.' });
+    }
+  });
+
+  router.post(
+    '/tickets/:id/reply',
+    requirePermission('support:manage'),
+    async (req: AuthRequest, res) => {
+      try {
+        const ticketId = Number(req.params['id']);
+        const { message } = req.body as { message?: string };
+        if (!message?.trim()) {
+          res.status(400).json({ error: 'Reply message required.' });
+          return;
+        }
+        const [msg] = await db
+          .insert(ticketMessages)
+          .values({
+            ticketId,
+            senderUserId: req.dbUser!.id,
+            senderRole: req.dbUser!.role,
+            message: message.trim().slice(0, 4000),
+          })
+          .returning();
+        await db
+          .update(supportTickets)
+          .set({
+            status: 'in_progress',
+            assignedAdminId: req.dbUser!.id,
+            updatedAt: new Date(),
+          })
+          .where(eq(supportTickets.id, ticketId));
+        await logAdminAction(req, 'REPLY_TICKET', 'ticket', ticketId, {});
+        res.json({ message: msg });
+      } catch (error) {
+        console.error('Admin reply ticket error:', error);
+        res.status(500).json({ error: 'Failed to reply to ticket.' });
+      }
+    },
+  );
+
+  router.patch('/tickets/:id', requirePermission('support:manage'), async (req: AuthRequest, res) => {
+    try {
+      const ticketId = Number(req.params['id']);
+      const { status, assignedAdminId } = req.body as {
+        status?: string;
+        assignedAdminId?: number | null;
+      };
+      const [updated] = await db
+        .update(supportTickets)
+        .set({
+          ...(status ? { status } : {}),
+          ...(assignedAdminId !== undefined ? { assignedAdminId } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(supportTickets.id, ticketId))
+        .returning();
+      await logAdminAction(req, 'UPDATE_TICKET', 'ticket', ticketId, { status, assignedAdminId });
+      res.json({ ticket: updated });
+    } catch (error) {
+      console.error('Update ticket error:', error);
+      res.status(500).json({ error: 'Failed to update ticket.' });
+    }
+  });
+
+  // Official Links Manager
+  router.get('/official-links', requirePermission('links:manage'), async (_req, res) => {
+    try {
+      const rows = await db.select().from(officialLinks).orderBy(officialLinks.sortOrder);
+      res.json({ links: rows });
+    } catch (error) {
+      console.error('Admin links error:', error);
+      res.status(500).json({ error: 'Failed to load official links.' });
+    }
+  });
+
+  router.post('/official-links', requirePermission('links:manage'), async (req: AuthRequest, res) => {
+    try {
+      const { key, label, url, category, icon, isEnabled, sortOrder } = req.body as {
+        key?: string;
+        label?: string;
+        url?: string;
+        category?: string;
+        icon?: string;
+        isEnabled?: boolean;
+        sortOrder?: number;
+      };
+      if (!label || !url) {
+        res.status(400).json({ error: 'Label and URL are required.' });
+        return;
+      }
+      const slug =
+        key ||
+        label
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .slice(0, 40) +
+          '_' +
+          Date.now().toString().slice(-4);
+      const [created] = await db
+        .insert(officialLinks)
+        .values({
+          key: slug,
+          label: label.trim(),
+          url: url.trim(),
+          category: category || 'official',
+          icon: icon || 'globe',
+          isEnabled: isEnabled ?? true,
+          sortOrder: Number(sortOrder || 10),
+        })
+        .returning();
+      await logAdminAction(req, 'CREATE_OFFICIAL_LINK', 'official_link', created.id, { label });
+      res.json({ link: created });
+    } catch (error) {
+      console.error('Create link error:', error);
+      res.status(500).json({ error: 'Failed to create official link.' });
+    }
+  });
+
+  router.patch(
+    '/official-links/:id',
+    requirePermission('links:manage'),
+    async (req: AuthRequest, res) => {
+      try {
+        const id = Number(req.params['id']);
+        const body = req.body as Partial<typeof officialLinks.$inferInsert>;
+        const [updated] = await db
+          .update(officialLinks)
+          .set({
+            ...(body.label !== undefined ? { label: body.label } : {}),
+            ...(body.url !== undefined ? { url: body.url } : {}),
+            ...(body.category !== undefined ? { category: body.category } : {}),
+            ...(body.isEnabled !== undefined ? { isEnabled: body.isEnabled } : {}),
+            ...(body.sortOrder !== undefined ? { sortOrder: Number(body.sortOrder) } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(officialLinks.id, id))
+          .returning();
+        await logAdminAction(req, 'UPDATE_OFFICIAL_LINK', 'official_link', id, body as Record<string, unknown>);
+        res.json({ link: updated });
+      } catch (error) {
+        console.error('Update link error:', error);
+        res.status(500).json({ error: 'Failed to update official link.' });
+      }
+    },
+  );
+
+  router.delete(
+    '/official-links/:id',
+    requirePermission('links:manage'),
+    async (req: AuthRequest, res) => {
+      try {
+        const id = Number(req.params['id']);
+        await db.delete(officialLinks).where(eq(officialLinks.id, id));
+        await logAdminAction(req, 'DELETE_OFFICIAL_LINK', 'official_link', id, {});
+        res.json({ ok: true });
+      } catch (error) {
+        console.error('Delete link error:', error);
+        res.status(500).json({ error: 'Failed to delete official link.' });
+      }
+    },
+  );
+
+  // Payment Methods & Deposit Address / QR Manager
+  router.get('/payment-methods', requirePermission('payments:manage'), async (_req, res) => {
+    try {
+      const rows = await db.select().from(paymentMethods).orderBy(paymentMethods.id);
+      res.json({ paymentMethods: rows });
+    } catch (error) {
+      console.error('Admin payment methods error:', error);
+      res.status(500).json({ error: 'Failed to load payment methods.' });
+    }
+  });
+
+  router.post(
+    '/payment-methods',
+    requirePermission('payments:manage'),
+    async (req: AuthRequest, res) => {
+      try {
+        const body = req.body as Partial<typeof paymentMethods.$inferInsert>;
+        if (!body.name || !body.type || !body.accountAddress) {
+          res.status(400).json({ error: 'Name, type, and deposit address are required.' });
+          return;
+        }
+        const [created] = await db
+          .insert(paymentMethods)
+          .values({
+            name: body.name.trim(),
+            type: body.type,
+            accountAddress: body.accountAddress.trim(),
+            accountName: body.accountName || 'SL Global Treasury',
+            qrCodeUrl: body.qrCodeUrl || '',
+            instructions: body.instructions || '',
+            minDeposit: Number(body.minDeposit ?? 5),
+            minWithdraw: Number(body.minWithdraw ?? 10),
+            feePercent: Number(body.feePercent ?? 1.5),
+            isEnabled: body.isEnabled ?? true,
+            supportsDeposit: body.supportsDeposit ?? true,
+            supportsWithdraw: body.supportsWithdraw ?? true,
+          })
+          .returning();
+        await logAdminAction(req, 'CREATE_PAYMENT_METHOD', 'payment_method', created.id, {
+          name: created.name,
+        });
+        res.json({ paymentMethod: created });
+      } catch (error) {
+        console.error('Create payment method error:', error);
+        res.status(500).json({ error: 'Failed to add payment method.' });
+      }
+    },
+  );
+
+  router.patch(
+    '/payment-methods/:id',
+    requirePermission('payments:manage'),
+    async (req: AuthRequest, res) => {
+      try {
+        const id = Number(req.params['id']);
+        const body = req.body as Partial<typeof paymentMethods.$inferInsert>;
+        const [updated] = await db
+          .update(paymentMethods)
+          .set({
+            ...(body.accountAddress !== undefined ? { accountAddress: body.accountAddress } : {}),
+            ...(body.accountName !== undefined ? { accountName: body.accountName } : {}),
+            ...(body.qrCodeUrl !== undefined ? { qrCodeUrl: body.qrCodeUrl } : {}),
+            ...(body.instructions !== undefined ? { instructions: body.instructions } : {}),
+            ...(body.minDeposit !== undefined ? { minDeposit: Number(body.minDeposit) } : {}),
+            ...(body.minWithdraw !== undefined ? { minWithdraw: Number(body.minWithdraw) } : {}),
+            ...(body.feePercent !== undefined ? { feePercent: Number(body.feePercent) } : {}),
+            ...(body.isEnabled !== undefined ? { isEnabled: body.isEnabled } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(paymentMethods.id, id))
+          .returning();
+        await logAdminAction(
+          req,
+          'UPDATE_PAYMENT_METHOD',
+          'payment_method',
+          id,
+          body as Record<string, unknown>,
+        );
+        res.json({ paymentMethod: updated });
+      } catch (error) {
+        console.error('Update payment method error:', error);
+        res.status(500).json({ error: 'Failed to update payment method.' });
+      }
+    },
+  );
+
+  router.delete(
+    '/payment-methods/:id',
+    requirePermission('payments:manage'),
+    async (req: AuthRequest, res) => {
+      try {
+        const id = Number(req.params['id']);
+        await db
+          .update(paymentMethods)
+          .set({ isEnabled: false, updatedAt: new Date() })
+          .where(eq(paymentMethods.id, id));
+        await logAdminAction(req, 'DISABLE_PAYMENT_METHOD', 'payment_method', id, {});
+        res.json({ ok: true });
+      } catch (error) {
+        console.error('Delete payment method error:', error);
+        res.status(500).json({ error: 'Failed to disable payment method.' });
+      }
+    },
+  );
+
+  // Banners Manager
+  router.get('/banners', requirePermission('banners:manage'), async (_req, res) => {
+    try {
+      const rows = await db.select().from(banners).orderBy(banners.sortOrder);
+      res.json({ banners: rows });
+    } catch (error) {
+      console.error('Admin banners error:', error);
+      res.status(500).json({ error: 'Failed to load banners.' });
+    }
+  });
+
+  router.post('/banners', requirePermission('banners:manage'), async (req: AuthRequest, res) => {
+    try {
+      const { title, subtitle, imageUrl, ctaLabel, ctaUrl, isEnabled, sortOrder } = req.body as {
+        title?: string;
+        subtitle?: string;
+        imageUrl?: string;
+        ctaLabel?: string;
+        ctaUrl?: string;
+        isEnabled?: boolean;
+        sortOrder?: number;
+      };
+      if (!title) {
+        res.status(400).json({ error: 'Banner title is required.' });
+        return;
+      }
+      const [created] = await db
+        .insert(banners)
+        .values({
+          title,
+          subtitle: subtitle || '',
+          imageUrl: imageUrl || '/src/assets/images/sl_hero_emerald_gold_1797171256890.jpg',
+          ctaLabel: ctaLabel || 'Explore',
+          ctaUrl: ctaUrl || '#tasks',
+          isEnabled: isEnabled ?? true,
+          sortOrder: Number(sortOrder || 10),
+        })
+        .returning();
+      await logAdminAction(req, 'CREATE_BANNER', 'banner', created.id, { title });
+      res.json({ banner: created });
+    } catch (error) {
+      console.error('Create banner error:', error);
+      res.status(500).json({ error: 'Failed to create banner.' });
+    }
+  });
+
+  router.patch('/banners/:id', requirePermission('banners:manage'), async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params['id']);
+      const body = req.body as Partial<typeof banners.$inferInsert>;
+      const [updated] = await db
+        .update(banners)
+        .set({
+          ...(body.title !== undefined ? { title: body.title } : {}),
+          ...(body.subtitle !== undefined ? { subtitle: body.subtitle } : {}),
+          ...(body.isEnabled !== undefined ? { isEnabled: body.isEnabled } : {}),
+        })
+        .where(eq(banners.id, id))
+        .returning();
+      await logAdminAction(req, 'UPDATE_BANNER', 'banner', id, body as Record<string, unknown>);
+      res.json({ banner: updated });
+    } catch (error) {
+      console.error('Update banner error:', error);
+      res.status(500).json({ error: 'Failed to update banner.' });
+    }
+  });
+
+  router.delete('/banners/:id', requirePermission('banners:manage'), async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params['id']);
+      await db.delete(banners).where(eq(banners.id, id));
+      await logAdminAction(req, 'DELETE_BANNER', 'banner', id, {});
+      res.json({ ok: true });
+    } catch (error) {
+      console.error('Delete banner error:', error);
+      res.status(500).json({ error: 'Failed to delete banner.' });
+    }
+  });
+
+  // Broadcast Notifications
+  router.post(
+    '/notifications',
+    requirePermission('notifications:send'),
+    async (req: AuthRequest, res) => {
+      try {
+        const { title, body, userId, type } = req.body as {
+          title?: string;
+          body?: string;
+          userId?: number | null;
+          type?: string;
+        };
+        if (!title || !body) {
+          res.status(400).json({ error: 'Title and body are required.' });
+          return;
+        }
+        const [created] = await db
+          .insert(notifications)
+          .values({
+            userId: userId ?? null,
+            title: title.trim(),
+            body: body.trim(),
+            type: type || 'info',
+          })
+          .returning();
+        await logAdminAction(req, 'SEND_NOTIFICATION', 'notification', created.id, {
+          title,
+          userId: userId ?? 'broadcast',
+        });
+        res.json({ notification: created });
+      } catch (error) {
+        console.error('Send notification error:', error);
+        res.status(500).json({ error: 'Failed to send notification.' });
+      }
+    },
+  );
+
+  // Audit Logs
+  router.get('/audit-logs', requirePermission('audit:view'), async (_req, res) => {
+    try {
+      const rows = await db
+        .select()
+        .from(auditLogs)
+        .orderBy(desc(auditLogs.createdAt))
+        .limit(200);
+      res.json({ logs: rows });
+    } catch (error) {
+      console.error('Audit logs error:', error);
+      res.status(500).json({ error: 'Failed to load audit logs.' });
+    }
+  });
+
+  // Settings
+  router.get('/settings', requirePermission('settings:manage'), async (_req, res) => {
+    try {
+      const settings = await getPlatformSettings();
+      res.json({ settings });
+    } catch (error) {
+      console.error('Load settings error:', error);
+      res.status(500).json({ error: 'Failed to load settings.' });
+    }
+  });
+
+  router.patch('/settings', requirePermission('settings:manage'), async (req: AuthRequest, res) => {
+    try {
+      const current = await getPlatformSettings();
+      const incoming = req.body as Partial<typeof DEFAULT_SETTINGS>;
+      const merged = {
+        ...current,
+        ...(incoming.minHonorScoreForWithdraw !== undefined
+          ? { minHonorScoreForWithdraw: Number(incoming.minHonorScoreForWithdraw) }
+          : {}),
+        ...(incoming.minHonorScoreForAutoApprove !== undefined
+          ? { minHonorScoreForAutoApprove: Number(incoming.minHonorScoreForAutoApprove) }
+          : {}),
+        ...(incoming.autoApproveConfidenceThreshold !== undefined
+          ? { autoApproveConfidenceThreshold: Number(incoming.autoApproveConfidenceThreshold) }
+          : {}),
+        ...(incoming.referralRewardAmount !== undefined
+          ? { referralRewardAmount: Number(incoming.referralRewardAmount) }
+          : {}),
+        ...(incoming.dailyBonusAmount !== undefined
+          ? { dailyBonusAmount: Number(incoming.dailyBonusAmount) }
+          : {}),
+        ...(incoming.requireOfficialChannelForReferral !== undefined
+          ? {
+              requireOfficialChannelForReferral: Boolean(
+                incoming.requireOfficialChannelForReferral,
+              ),
+            }
+          : {}),
+        ...(incoming.continueDelaySeconds !== undefined
+          ? { continueDelaySeconds: Number(incoming.continueDelaySeconds) }
+          : {}),
+      };
+
+      await db
+        .insert(appSettings)
+        .values({
+          key: 'platform_config',
+          valueJson: merged,
+          updatedByUserId: req.dbUser!.id,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: appSettings.key,
+          set: {
+            valueJson: merged,
+            updatedByUserId: req.dbUser!.id,
+            updatedAt: new Date(),
+          },
+        });
+
+      await logAdminAction(req, 'UPDATE_SETTINGS', 'settings', 'platform_config', merged);
+      res.json({ settings: merged });
+    } catch (error) {
+      console.error('Update settings error:', error);
+      res.status(500).json({ error: 'Failed to save settings.' });
+    }
+  });
+
+  return router;
+}

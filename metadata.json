@@ -1,0 +1,6 @@
+{
+  "name": "SL Global Tasks",
+  "description": "Production-ready Telegram Mini App for AI-verified micro-tasks, user job campaigns, referrals, honor scoring, and multi-method wallet management.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
