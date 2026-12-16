@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import type { Request, Response, NextFunction } from 'express';
 import { eq } from 'drizzle-orm';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import { verifySupabaseAccessToken } from '../lib/supabase-admin.ts';
 import { db } from '../db/index.ts';
 import { users } from '../db/schema.ts';
 import { hasPermission, isAdminRole, type AdminPermission } from '../lib/rbac.ts';
@@ -160,7 +160,7 @@ export function verifyTelegramWebAppInitData(initData: string): {
   }
 }
 
-export async function upsertFirebaseUser(params: {
+export async function upsertSupabaseUser(params: {
   uid: string;
   email: string;
   emailVerified: boolean;
@@ -263,15 +263,19 @@ export async function requireAuth(
       return;
     }
 
-    const decoded = await adminAuth.verifyIdToken(rawToken);
+    const decoded = await verifySupabaseAccessToken(rawToken);
+    if (!decoded) {
+      res.status(401).json({ error: 'Unauthorized: Invalid or expired Supabase session' });
+      return;
+    }
     req.authUid = decoded.uid;
-    req.authEmail = decoded.email || '';
-    const dbUser = await upsertFirebaseUser({
+    req.authEmail = decoded.email;
+    const dbUser = await upsertSupabaseUser({
       uid: decoded.uid,
-      email: decoded.email || '',
-      emailVerified: Boolean(decoded.email_verified),
-      displayName: typeof decoded.name === 'string' ? decoded.name : undefined,
-      avatarUrl: typeof decoded.picture === 'string' ? decoded.picture : undefined,
+      email: decoded.email,
+      emailVerified: decoded.emailVerified,
+      displayName: decoded.displayName,
+      avatarUrl: decoded.avatarUrl,
     });
     req.dbUser = dbUser;
     next();
@@ -308,14 +312,16 @@ export async function optionalAuth(
         if (rows[0]) req.dbUser = rows[0] as AuthUserRecord;
       }
     } else {
-      const decoded = await adminAuth.verifyIdToken(rawToken);
-      req.dbUser = await upsertFirebaseUser({
-        uid: decoded.uid,
-        email: decoded.email || '',
-        emailVerified: Boolean(decoded.email_verified),
-        displayName: typeof decoded.name === 'string' ? decoded.name : undefined,
-        avatarUrl: typeof decoded.picture === 'string' ? decoded.picture : undefined,
-      });
+      const decoded = await verifySupabaseAccessToken(rawToken);
+      if (decoded) {
+        req.dbUser = await upsertSupabaseUser({
+          uid: decoded.uid,
+          email: decoded.email,
+          emailVerified: decoded.emailVerified,
+          displayName: decoded.displayName,
+          avatarUrl: decoded.avatarUrl,
+        });
+      }
     }
   } catch {
     // Ignore optional auth failures

@@ -11,7 +11,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { authFetch } from '../lib/firebase';
+import { authFetch } from '../lib/supabase';
 import { safeHref, type SubmissionItem, type TaskItem } from '../types';
 import { PlatformIcon } from './PlatformIcon';
 

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Clock, Plus, Search, ShieldCheck, XCircle } from 'lucide-react';
-import { authFetch } from '../lib/firebase';
+import { authFetch } from '../lib/supabase';
 import {
   SUPPORTED_PLATFORMS,
+  extractTargetHandle,
   type SubmissionItem,
   type TaskItem,
   type UserProfile,
@@ -46,7 +47,13 @@ export function TasksView({ tasks, user, onStartTask, onGoPostJob }: TasksViewPr
   const filteredTasks = tasks.filter((t) => {
     if (selectedPlatform !== 'All' && t.platform !== selectedPlatform) return false;
     const q = searchQuery.trim().toLowerCase();
-    if (q && !t.title.toLowerCase().includes(q) && !t.description.toLowerCase().includes(q)) {
+    if (
+      q &&
+      !t.title.toLowerCase().includes(q) &&
+      !t.description.toLowerCase().includes(q) &&
+      !(t.taskType || '').toLowerCase().includes(q) &&
+      !(t.targetHandle || '').toLowerCase().includes(q)
+    ) {
       return false;
     }
     return true;
@@ -133,59 +140,68 @@ export function TasksView({ tasks, user, onStartTask, onGoPostJob }: TasksViewPr
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredTasks.map((task) => (
-              <div
-                key={task.id}
-                className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4"
-              >
-                <div className="flex items-start gap-3">
-                  <PlatformIcon platform={task.platform} />
-                  <div className="min-w-0 flex-1">
-                    <h3 className="text-base font-semibold text-white line-clamp-1">
-                      {task.title}
-                    </h3>
-                    <p className="text-xs text-emerald-200/75 mt-1 line-clamp-2">
-                      {task.description}
-                    </p>
+            {filteredTasks.map((task) => {
+              const handle = extractTargetHandle(task.targetHandle, task.targetUrl);
+              const taskTypeLabel = task.taskType || 'Follow';
+              return (
+                <div
+                  key={task.id}
+                  className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 hover:border-[#D4AF37]/35 transition-colors"
+                >
+                  <div className="flex items-start gap-3">
+                    <PlatformIcon platform={task.platform} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                        <span className="text-[#F3D37A]">{task.platform}</span>
+                        <span className="text-emerald-400/50">·</span>
+                        <span className="text-emerald-200">{taskTypeLabel}</span>
+                        <span className="text-emerald-400/50">·</span>
+                        <span className="font-mono-num text-emerald-300/85 truncate">{handle}</span>
+                      </div>
+                      <h3 className="text-base font-semibold text-white line-clamp-1 mt-0.5">
+                        {task.title}
+                      </h3>
+                      <p className="text-xs text-emerald-200/75 mt-1 line-clamp-2">
+                        {task.description}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="font-mono-num text-lg font-bold text-[#F3D37A]">
+                        ${Number(task.reward).toFixed(2)}
+                      </p>
+                      <p className="text-[11px] text-emerald-300/70">USD · {task.estimatedTime}</p>
+                    </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <p className="font-mono-num text-lg font-bold text-[#F3D37A]">
-                      +${Number(task.reward).toFixed(2)}
-                    </p>
-                    <p className="text-[11px] text-emerald-300/70">{task.difficulty}</p>
-                  </div>
-                </div>
 
-                <div className="flex items-center justify-between gap-3 pt-3 border-t border-emerald-500/15 text-xs text-emerald-300/75">
-                  <div className="flex items-center gap-2 truncate">
-                    {task.isAiVerified && (
-                      <>
-                        <span className="flex items-center gap-1 text-emerald-300">
-                          <ShieldCheck size={13} />
-                          <span>AI Verified</span>
-                        </span>
-                        <span aria-hidden="true">·</span>
-                      </>
-                    )}
-                    <span className="flex items-center gap-1 capitalize">
-                      <ProofTypeIcon proofType={task.proofType} />
-                      <span>{task.proofType}</span>
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono-num">
-                      {task.participantCount} joined / {task.remainingSlots} left
-                    </span>
+                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-emerald-500/15 text-xs text-emerald-300/75">
+                    <div className="flex items-center gap-2 truncate">
+                      {task.isAiVerified && (
+                        <>
+                          <span className="flex items-center gap-1 text-emerald-300">
+                            <ShieldCheck size={13} />
+                            <span>AI Verified</span>
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      <span className="flex items-center gap-1 capitalize">
+                        <ProofTypeIcon proofType={task.proofType} />
+                        <span>{task.proofType}</span>
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-num">{task.remainingSlots} slots left</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onStartTask(task)}
+                      className="min-h-[40px] px-4 rounded-xl gold-gradient-btn text-xs font-semibold whitespace-nowrap shrink-0"
+                    >
+                      ▶ Start Task
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onStartTask(task)}
-                    className="min-h-[40px] px-4 rounded-xl gold-gradient-btn text-xs font-semibold whitespace-nowrap shrink-0"
-                  >
-                    Start Task
-                  </button>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {filteredTasks.length === 0 && (

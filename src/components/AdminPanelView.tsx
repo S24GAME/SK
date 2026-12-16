@@ -1,23 +1,29 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   Bell,
   Check,
   ExternalLink,
+  FolderKanban,
   Plus,
   RotateCcw,
   Shield,
   Trash2,
   X,
 } from 'lucide-react';
-import { authFetch } from '../lib/firebase';
+import { authFetch } from '../lib/supabase';
 import { ROLES } from '../lib/rbac';
 import {
+  SOCIAL_TASK_TYPES_BY_PLATFORM,
   SUPPORTED_PLATFORMS,
+  USD_REWARD_PRESETS,
+  extractTargetHandle,
   safeHref,
   type BannerItem,
   type OfficialLink,
   type PaymentMethod,
+  type SocialCategoryItem,
   type TaskItem,
   type UserProfile,
 } from '../types';
@@ -29,8 +35,10 @@ interface AdminPanelViewProps {
 
 type AdminSection =
   | 'overview'
+  | 'reports'
   | 'users'
   | 'tasks'
+  | 'categories'
   | 'queue'
   | 'deposits'
   | 'withdrawals'
@@ -128,15 +136,63 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
   const [methodsList, setMethodsList] = useState<PaymentMethod[]>([]);
   const [bannersList, setBannersList] = useState<BannerItem[]>([]);
   const [settings, setSettings] = useState<Record<string, unknown>>({});
+  const [categoriesList, setCategoriesList] = useState<SocialCategoryItem[]>([]);
+  const [reportsData, setReportsData] = useState<{
+    financials: {
+      totalUserWalletsUsd: number;
+      totalEscrowUsd: number;
+      totalPaidOutUsd: number;
+      pendingDepositsUsd: number;
+      pendingWithdrawalsUsd: number;
+    };
+    submissionsSummary: {
+      total: number;
+      approved: number;
+      needsReview: number;
+      rejected: number;
+    };
+    platformBreakdown: Array<{
+      platform: string;
+      taskCount: number;
+      openSlots: number;
+      avgRewardUsd: number;
+    }>;
+    fraudAlerts: {
+      suspiciousUsers: UserProfile[];
+      flaggedSubmissions: Array<{
+        submission: {
+          id: number;
+          status: string;
+          aiVerdict: string;
+          aiConfidence: number;
+          aiReason: string;
+        };
+        userName: string;
+        userEmail: string;
+        taskTitle: string;
+        taskPlatform: string;
+      }>;
+    };
+  } | null>(null);
 
   // Interactive Forms
   const [scoreReason, setScoreReason] = useState('Manual quality review adjustment');
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskDesc, setNewTaskDesc] = useState('');
-  const [newTaskPlatform, setNewTaskPlatform] = useState<string>('Telegram');
-  const [newTaskReward, setNewTaskReward] = useState('0.50');
-  const [newTaskUrl, setNewTaskUrl] = useState('https://t.me/');
+  const [newTaskPlatform, setNewTaskPlatform] = useState<string>('TikTok');
+  const [newTaskType, setNewTaskType] = useState<string>('Follow');
+  const [newTaskHandle, setNewTaskHandle] = useState('');
+  const [newTaskCategory, setNewTaskCategory] = useState('Social Growth');
+  const [newTaskReward, setNewTaskReward] = useState('0.10');
+  const [newTaskUrl, setNewTaskUrl] = useState('https://www.tiktok.com/@');
   const [newTaskSlots, setNewTaskSlots] = useState('100');
+  const [taskFilter, setTaskFilter] = useState<
+    'all' | 'pending_approval' | 'active' | 'paused' | 'rejected' | 'user_jobs'
+  >('all');
+  const [rewardEditMap, setRewardEditMap] = useState<Record<number, string>>({});
+
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatDesc, setNewCatDesc] = useState('');
 
   const [newLinkLabel, setNewLinkLabel] = useState('');
   const [newLinkUrl, setNewLinkUrl] = useState('https://');
@@ -163,16 +219,33 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
         if (!res.ok) throw new Error(data.error);
         setMetrics(data.metrics || {});
         setRecentAudit(data.recentAudit || []);
+      } else if (sec === 'reports') {
+        const res = await authFetch('/api/admin/reports');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        setReportsData(data);
       } else if (sec === 'users') {
         const res = await authFetch('/api/admin/users');
         const data = await res.json();
         if (!res.ok) throw new Error(data.error);
         setUsersList(data.users || []);
       } else if (sec === 'tasks') {
-        const res = await authFetch('/api/admin/tasks');
+        const [tasksRes, catsRes] = await Promise.all([
+          authFetch('/api/admin/tasks'),
+          authFetch('/api/admin/categories'),
+        ]);
+        const tasksData = await tasksRes.json();
+        if (!tasksRes.ok) throw new Error(tasksData.error);
+        setTasksList(tasksData.tasks || []);
+        if (catsRes.ok) {
+          const catsData = await catsRes.json();
+          setCategoriesList(catsData.categories || []);
+        }
+      } else if (sec === 'categories') {
+        const res = await authFetch('/api/admin/categories');
         const data = await res.json();
         if (!res.ok) throw new Error(data.error);
-        setTasksList(data.tasks || []);
+        setCategoriesList(data.categories || []);
       } else if (sec === 'queue') {
         const res = await authFetch('/api/admin/submissions');
         const data = await res.json();
@@ -256,8 +329,10 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
 
   const navItems: Array<{ id: AdminSection; label: string }> = [
     { id: 'overview', label: 'Dashboard' },
+    { id: 'reports', label: 'Reports & Fraud' },
     { id: 'users', label: 'Users & Scores' },
     { id: 'tasks', label: 'Tasks & Jobs' },
+    { id: 'categories', label: 'Categories' },
     { id: 'queue', label: 'AI Review Queue' },
     { id: 'deposits', label: 'Deposits' },
     { id: 'withdrawals', label: 'Withdrawals' },
@@ -484,22 +559,218 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
         </div>
       )}
 
+      {/* Marketplace Reports & Fraud Detection */}
+      {section === 'reports' && reportsData && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            {[
+              {
+                label: 'User Wallets (USD)',
+                value: `$${Number(reportsData.financials.totalUserWalletsUsd).toFixed(2)}`,
+              },
+              {
+                label: 'Campaign Escrow (USD)',
+                value: `$${Number(reportsData.financials.totalEscrowUsd).toFixed(2)}`,
+              },
+              {
+                label: 'Total Paid Out (USD)',
+                value: `$${Number(reportsData.financials.totalPaidOutUsd).toFixed(2)}`,
+              },
+              {
+                label: 'Pending Deposits',
+                value: `$${Number(reportsData.financials.pendingDepositsUsd).toFixed(2)}`,
+              },
+              {
+                label: 'Pending Withdrawals',
+                value: `$${Number(reportsData.financials.pendingWithdrawalsUsd).toFixed(2)}`,
+              },
+            ].map((item) => (
+              <div key={item.label} className="glass-panel rounded-xl p-4">
+                <p className="text-[11px] text-emerald-300/75">{item.label}</p>
+                <p className="font-mono-num text-xl font-bold text-[#F3D37A] mt-1">{item.value}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="glass-panel rounded-2xl p-5 space-y-3">
+              <div className="flex items-center gap-2 text-[#F3D37A]">
+                <BarChart3 size={16} />
+                <h2 className="text-sm font-bold text-white">AI Submission Analytics</h2>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="glass-card-subtle rounded-xl p-3">
+                  <p className="text-emerald-300/75">Total</p>
+                  <p className="font-mono-num text-lg font-bold text-white mt-0.5">
+                    {reportsData.submissionsSummary.total}
+                  </p>
+                </div>
+                <div className="glass-card-subtle rounded-xl p-3">
+                  <p className="text-emerald-300/75">Approved</p>
+                  <p className="font-mono-num text-lg font-bold text-emerald-300 mt-0.5">
+                    {reportsData.submissionsSummary.approved}
+                  </p>
+                </div>
+                <div className="glass-card-subtle rounded-xl p-3">
+                  <p className="text-emerald-300/75">Needs Review</p>
+                  <p className="font-mono-num text-lg font-bold text-[#F3D37A] mt-0.5">
+                    {reportsData.submissionsSummary.needsReview}
+                  </p>
+                </div>
+                <div className="glass-card-subtle rounded-xl p-3">
+                  <p className="text-emerald-300/75">Rejected</p>
+                  <p className="font-mono-num text-lg font-bold text-red-300 mt-0.5">
+                    {reportsData.submissionsSummary.rejected}
+                  </p>
+                </div>
+              </div>
+
+              <div className="pt-2 space-y-2">
+                <p className="text-xs font-semibold text-emerald-200">Active Platform Breakdown</p>
+                <div className="divide-y divide-emerald-500/10 text-xs">
+                  {reportsData.platformBreakdown.map((p) => (
+                    <div key={p.platform} className="py-2 flex items-center justify-between">
+                      <span className="text-white font-medium">{p.platform}</span>
+                      <span className="font-mono-num text-emerald-300/80">
+                        {p.taskCount} tasks · {p.openSlots} open slots · avg $
+                        {Number(p.avgRewardUsd).toFixed(2)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="glass-panel rounded-2xl p-5 space-y-3">
+              <div className="flex items-center gap-2 text-red-300">
+                <AlertTriangle size={16} />
+                <h2 className="text-sm font-bold text-white">Suspicious Accounts & Risk Watch</h2>
+              </div>
+              {reportsData.fraudAlerts.suspiciousUsers.length === 0 ? (
+                <p className="text-xs text-emerald-300/75 py-4">
+                  No accounts below Honor 75 or Trust 40.
+                </p>
+              ) : (
+                <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+                  {reportsData.fraudAlerts.suspiciousUsers.map((u) => (
+                    <div
+                      key={u.id}
+                      className="glass-card-subtle rounded-xl p-3 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-white truncate">
+                          {u.displayName}{' '}
+                          <span className="text-emerald-300/70 font-normal">
+                            ({u.email || u.telegramUsername || u.uid})
+                          </span>
+                        </p>
+                        <p className="font-mono-num text-[11px] text-amber-200/90">
+                          Honor {u.honorScore} · Trust {u.trustScore} · Balance $
+                          {Number(u.walletBalance).toFixed(2)} ·{' '}
+                          {u.isSuspended ? 'SUSPENDED' : 'Active'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          adminMutation(
+                            `/api/admin/users/${u.id}/suspend`,
+                            'PATCH',
+                            {
+                              isSuspended: !u.isSuspended,
+                              reason: u.isSuspended ? '' : 'Flagged in Fraud Monitor',
+                            },
+                            u.isSuspended ? 'Account restored' : 'Account suspended',
+                          )
+                        }
+                        className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold shrink-0 ${
+                          u.isSuspended
+                            ? 'border border-emerald-400/35 text-emerald-200'
+                            : 'border border-red-400/35 bg-red-500/15 text-red-200'
+                        }`}
+                      >
+                        {u.isSuspended ? 'Restore' : 'Suspend'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="glass-panel rounded-2xl p-5 space-y-3">
+            <h2 className="text-sm font-bold text-white">
+              Flagged & Needs-Review Proofs ({reportsData.fraudAlerts.flaggedSubmissions.length})
+            </h2>
+            <div className="space-y-2.5">
+              {reportsData.fraudAlerts.flaggedSubmissions.map((item) => (
+                <div
+                  key={item.submission.id}
+                  className="glass-card-subtle rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-semibold text-white">
+                      #{item.submission.id} {item.taskTitle} ({item.taskPlatform}) — {item.userName}
+                    </p>
+                    <p className="font-mono-num text-[#F3D37A]">
+                      Status: {item.submission.status} · AI {item.submission.aiVerdict} (
+                      {item.submission.aiConfidence}%)
+                    </p>
+                    <p className="text-emerald-200/80">{item.submission.aiReason}</p>
+                  </div>
+                  {item.submission.status !== 'approved' && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          adminMutation(
+                            `/api/admin/submissions/${item.submission.id}/review`,
+                            'POST',
+                            { decision: 'approved', note: 'Cleared in fraud review' },
+                            'Submission approved & USD credited',
+                          )
+                        }
+                        className="min-h-[34px] px-3 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 font-semibold"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          adminMutation(
+                            `/api/admin/submissions/${item.submission.id}/review`,
+                            'POST',
+                            { decision: 'rejected', note: 'Confirmed fraud/invalid proof' },
+                            'Submission rejected',
+                          )
+                        }
+                        className="min-h-[34px] px-3 rounded-lg bg-red-500/20 border border-red-400/35 text-red-200 font-semibold"
+                      >
+                        Confirm Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Tasks & User Jobs */}
       {section === 'tasks' && (
         <div className="space-y-6">
           <div className="glass-panel rounded-2xl p-5 space-y-4">
-            <h2 className="text-sm font-bold text-white">Create Official Task</h2>
+            <h2 className="text-sm font-bold text-white">Create Official Social Task (USD)</h2>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <input
-                type="text"
-                placeholder="Task Title"
-                value={newTaskTitle}
-                onChange={(e) => setNewTaskTitle(e.target.value)}
-                className="min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white"
-              />
               <select
                 value={newTaskPlatform}
-                onChange={(e) => setNewTaskPlatform(e.target.value)}
+                onChange={(e) => {
+                  const p = e.target.value;
+                  setNewTaskPlatform(p);
+                  const types = SOCIAL_TASK_TYPES_BY_PLATFORM[p] || ['Follow'];
+                  setNewTaskType(types[0]);
+                }}
                 className="min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white"
               >
                 {SUPPORTED_PLATFORMS.map((p) => (
@@ -508,6 +779,45 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                   </option>
                 ))}
               </select>
+              <select
+                value={newTaskType}
+                onChange={(e) => setNewTaskType(e.target.value)}
+                className="min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white"
+              >
+                {(SOCIAL_TASK_TYPES_BY_PLATFORM[newTaskPlatform] || ['Follow']).map((tt) => (
+                  <option key={tt} value={tt}>
+                    {tt}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={newTaskCategory}
+                onChange={(e) => setNewTaskCategory(e.target.value)}
+                className="min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white"
+              >
+                {(categoriesList.length > 0
+                  ? categoriesList.map((c) => c.name)
+                  : ['Social Growth', 'Video Engagement', 'Community Join', 'Content Amplification']
+                ).map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                placeholder="Username / Handle (e.g. @brand_handle)"
+                value={newTaskHandle}
+                onChange={(e) => setNewTaskHandle(e.target.value)}
+                className="min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white"
+              />
+              <input
+                type="text"
+                placeholder="Task Title"
+                value={newTaskTitle}
+                onChange={(e) => setNewTaskTitle(e.target.value)}
+                className="min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white"
+              />
               <input
                 type="url"
                 placeholder="Target URL"
@@ -517,27 +827,47 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
               />
               <input
                 type="number"
-                step="0.05"
-                placeholder="Reward ($)"
+                step="0.01"
+                min="0.01"
+                placeholder="Reward ($ USD)"
                 value={newTaskReward}
                 onChange={(e) => setNewTaskReward(e.target.value)}
-                className="min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white"
+                className="min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white font-mono-num"
               />
               <input
                 type="number"
-                placeholder="Slots"
+                placeholder="Total Slots"
                 value={newTaskSlots}
                 onChange={(e) => setNewTaskSlots(e.target.value)}
-                className="min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white"
+                className="min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white font-mono-num"
               />
               <input
                 type="text"
-                placeholder="Description"
+                placeholder="Description / Instructions"
                 value={newTaskDesc}
                 onChange={(e) => setNewTaskDesc(e.target.value)}
                 className="min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white"
               />
             </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-emerald-300/75">USD Presets:</span>
+              {USD_REWARD_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setNewTaskReward(preset.toFixed(2))}
+                  className={`px-2.5 py-1 rounded-lg font-mono-num border ${
+                    Number(newTaskReward) === preset
+                      ? 'border-[#D4AF37] bg-[#D4AF37] text-[#06130E] font-bold'
+                      : 'border-emerald-500/25 bg-[#06130E] text-emerald-100'
+                  }`}
+                >
+                  ${preset.toFixed(2)}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
               onClick={() =>
@@ -545,15 +875,18 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                   '/api/admin/tasks',
                   'POST',
                   {
-                    title: newTaskTitle,
-                    description: newTaskDesc,
+                    title: newTaskTitle || `${newTaskPlatform}: ${newTaskType}`,
+                    description: newTaskDesc || `Complete ${newTaskType} on ${newTaskPlatform}.`,
                     platform: newTaskPlatform,
+                    taskType: newTaskType,
+                    targetHandle: newTaskHandle,
+                    category: newTaskCategory,
                     reward: Number(newTaskReward),
                     targetUrl: newTaskUrl,
                     totalSlots: Number(newTaskSlots),
                     isFeatured: true,
                   },
-                  'Task created!',
+                  'Official task published!',
                 )
               }
               className="min-h-[40px] px-4 rounded-xl gold-gradient-btn text-xs font-semibold flex items-center gap-1.5"
@@ -563,60 +896,296 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
             </button>
           </div>
 
+          {/* Filter Strip */}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {(
+              [
+                { id: 'all', label: `All (${tasksList.length})` },
+                {
+                  id: 'pending_approval',
+                  label: `Pending Approval (${tasksList.filter((t) => t.status === 'pending_approval').length})`,
+                },
+                {
+                  id: 'user_jobs',
+                  label: `User Jobs (${tasksList.filter((t) => t.isUserJob).length})`,
+                },
+                { id: 'active', label: 'Active' },
+                { id: 'paused', label: 'Paused' },
+                { id: 'rejected', label: 'Rejected' },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setTaskFilter(f.id)}
+                className={`px-3 py-1.5 rounded-lg border font-medium ${
+                  taskFilter === f.id
+                    ? 'border-[#D4AF37] bg-[#D4AF37]/20 text-[#F3D37A]'
+                    : 'border-emerald-500/20 bg-[#0B1F17] text-emerald-200/80'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
           <div className="space-y-2.5">
-            {tasksList.map((t) => (
+            {tasksList
+              .filter((t) => {
+                if (taskFilter === 'all') return true;
+                if (taskFilter === 'user_jobs') return t.isUserJob;
+                return t.status === taskFilter;
+              })
+              .map((t) => {
+                const handle = extractTargetHandle(t.targetHandle, t.targetUrl);
+                const rewardDraft = rewardEditMap[t.id] ?? Number(t.reward).toFixed(2);
+                return (
+                  <div
+                    key={t.id}
+                    className="glass-panel rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-sm font-semibold text-white truncate">
+                        #{t.id} {t.title}{' '}
+                        {t.isUserJob && (
+                          <span className="text-[11px] font-semibold text-[#F3D37A]">
+                            (User Job · Escrow ${Number(t.budgetRemaining).toFixed(2)})
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-xs text-emerald-300/80 font-mono-num">
+                        {t.platform} · {t.taskType || 'Follow'} · {handle} ·{' '}
+                        <span className="text-[#F3D37A]">${Number(t.reward).toFixed(2)} USD</span> ·{' '}
+                        {t.remainingSlots}/{t.totalSlots} slots · Status:{' '}
+                        <span className="uppercase">{t.status}</span>
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-1">
+                        <span className="text-xs text-emerald-300/75">$</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          value={rewardDraft}
+                          onChange={(e) =>
+                            setRewardEditMap((prev) => ({ ...prev, [t.id]: e.target.value }))
+                          }
+                          className="w-20 min-h-[34px] px-2 rounded-lg bg-[#06130E] border border-emerald-500/25 text-xs text-white font-mono-num"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminMutation(
+                              `/api/admin/tasks/${t.id}`,
+                              'PATCH',
+                              { reward: Number(rewardDraft) },
+                              `Updated reward to $${Number(rewardDraft).toFixed(2)} USD`,
+                            )
+                          }
+                          className="min-h-[34px] px-2.5 rounded-lg border border-emerald-500/25 text-xs text-emerald-100"
+                        >
+                          Save $
+                        </button>
+                      </div>
+
+                      {t.status !== 'active' && t.status !== 'rejected' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminMutation(
+                              `/api/admin/tasks/${t.id}/moderate`,
+                              'POST',
+                              { decision: 'approved' },
+                              'Task approved and live!',
+                            )
+                          }
+                          className="min-h-[34px] px-3 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-xs font-semibold text-emerald-200"
+                        >
+                          Approve
+                        </button>
+                      )}
+
+                      {t.status !== 'rejected' && t.status !== 'cancelled' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminMutation(
+                              `/api/admin/tasks/${t.id}/moderate`,
+                              'POST',
+                              {
+                                decision: 'rejected',
+                                note: 'Rejected by marketplace moderation',
+                              },
+                              'Task rejected & remaining USD escrow refunded',
+                            )
+                          }
+                          className="min-h-[34px] px-3 rounded-lg bg-red-500/15 border border-red-400/30 text-xs font-semibold text-red-200"
+                        >
+                          Reject
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          adminMutation(
+                            `/api/admin/tasks/${t.id}`,
+                            'PATCH',
+                            { isFeatured: !t.isFeatured },
+                            'Featured status toggled',
+                          )
+                        }
+                        className="min-h-[34px] px-3 rounded-lg border border-[#D4AF37]/30 text-xs text-[#F3D37A]"
+                      >
+                        {t.isFeatured ? 'Unfeature' : 'Feature'}
+                      </button>
+
+                      {t.status !== 'rejected' && t.status !== 'cancelled' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminMutation(
+                              `/api/admin/tasks/${t.id}/moderate`,
+                              'POST',
+                              { decision: t.status === 'active' ? 'paused' : 'active' },
+                              'Task status updated',
+                            )
+                          }
+                          className="min-h-[34px] px-3 rounded-lg border border-emerald-500/25 text-xs text-emerald-100"
+                        >
+                          {t.status === 'active' ? 'Pause' : 'Activate'}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          adminMutation(
+                            `/api/admin/tasks/${t.id}`,
+                            'DELETE',
+                            undefined,
+                            'Task archived',
+                          )
+                        }
+                        className="min-h-[34px] px-2.5 rounded-lg border border-red-400/30 text-xs text-red-300"
+                        aria-label="Archive task"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      )}
+
+      {/* Social Task Categories Manager */}
+      {section === 'categories' && (
+        <div className="space-y-5">
+          <div className="glass-panel rounded-2xl p-5 space-y-3">
+            <div className="flex items-center gap-2 text-[#F3D37A]">
+              <FolderKanban size={16} />
+              <h2 className="text-sm font-bold text-white">Add Social Task Category</h2>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                placeholder="Category Name (e.g. TikTok Viral)"
+                value={newCatName}
+                onChange={(e) => setNewCatName(e.target.value)}
+                className="min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white"
+              />
+              <input
+                type="text"
+                placeholder="Short description"
+                value={newCatDesc}
+                onChange={(e) => setNewCatDesc(e.target.value)}
+                className="min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (newCatName.trim().length < 2) {
+                  setError('Enter a category name.');
+                  return;
+                }
+                const nextCategories: SocialCategoryItem[] = [
+                  ...categoriesList,
+                  {
+                    id: newCatName
+                      .trim()
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, '_'),
+                    name: newCatName.trim(),
+                    description: newCatDesc.trim() || 'Social task category',
+                    isEnabled: true,
+                  },
+                ];
+                setNewCatName('');
+                setNewCatDesc('');
+                adminMutation(
+                  '/api/admin/categories',
+                  'PUT',
+                  { categories: nextCategories },
+                  'Category added and saved!',
+                );
+              }}
+              className="min-h-[40px] px-4 rounded-xl gold-gradient-btn text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Plus size={14} />
+              <span>Add Category</span>
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            {categoriesList.map((cat, idx) => (
               <div
-                key={t.id}
+                key={cat.id}
                 className="glass-panel rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-white truncate">
-                    #{t.id} {t.title} {t.isUserJob ? '(User Job)' : ''}
-                  </p>
-                  <p className="text-xs text-emerald-300/75 font-mono-num">
-                    {t.platform} · ${Number(t.reward).toFixed(2)} · {t.remainingSlots}/{t.totalSlots}{' '}
-                    slots · Status: {t.status}
-                  </p>
+                  <p className="text-sm font-semibold text-white">{cat.name}</p>
+                  <p className="text-xs text-emerald-300/75">{cat.description}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const updated = categoriesList.map((item, i) =>
+                        i === idx ? { ...item, isEnabled: !item.isEnabled } : item,
+                      );
                       adminMutation(
-                        `/api/admin/tasks/${t.id}`,
-                        'PATCH',
-                        { isFeatured: !t.isFeatured },
-                        'Featured status toggled',
-                      )
-                    }
-                    className="min-h-[34px] px-3 rounded-lg border border-[#D4AF37]/30 text-xs text-[#F3D37A]"
-                  >
-                    {t.isFeatured ? 'Unfeature' : 'Feature'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      adminMutation(
-                        `/api/admin/tasks/${t.id}`,
-                        'PATCH',
-                        { status: t.status === 'active' ? 'paused' : 'active' },
-                        'Task status updated',
-                      )
-                    }
+                        '/api/admin/categories',
+                        'PUT',
+                        { categories: updated },
+                        `${cat.name} ${cat.isEnabled ? 'disabled' : 'enabled'}`,
+                      );
+                    }}
                     className="min-h-[34px] px-3 rounded-lg border border-emerald-500/25 text-xs text-emerald-100"
                   >
-                    {t.status === 'active' ? 'Pause' : 'Activate'}
+                    {cat.isEnabled ? 'Disable' : 'Enable'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      adminMutation(`/api/admin/tasks/${t.id}`, 'DELETE', undefined, 'Task archived')
-                    }
-                    className="min-h-[34px] px-2.5 rounded-lg border border-red-400/30 text-xs text-red-300"
-                    aria-label="Archive task"
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  {categoriesList.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const filtered = categoriesList.filter((_, i) => i !== idx);
+                        adminMutation(
+                          '/api/admin/categories',
+                          'PUT',
+                          { categories: filtered },
+                          'Category removed',
+                        );
+                      }}
+                      className="min-h-[34px] px-2.5 rounded-lg border border-red-400/30 text-xs text-red-300"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -1308,6 +1877,21 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                   }
                 />
                 <span>Require Official Channel for Referral</span>
+              </label>
+            </div>
+            <div className="flex items-end">
+              <label className="flex items-center gap-2 min-h-[40px] cursor-pointer text-emerald-100">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings['requireAdminApprovalForJobs'])}
+                  onChange={(e) =>
+                    setSettings((s) => ({
+                      ...s,
+                      requireAdminApprovalForJobs: e.target.checked,
+                    }))
+                  }
+                />
+                <span>Require Admin Approval for User-Posted Tasks</span>
               </label>
             </div>
           </div>

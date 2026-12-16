@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Award, CheckCircle2, Copy, Share2, ShieldCheck } from 'lucide-react';
-import { authFetch } from '../lib/firebase';
+import { authFetch } from '../lib/supabase';
 import type { UserProfile } from '../types';
 
 interface ReferralsViewProps {

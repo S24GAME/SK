@@ -5,6 +5,20 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  // Never inline an invalid VITE_SUPABASE_URL or a secret (sb_secret_*) key into client bundles
+  const viteSupaUrl = (process.env.VITE_SUPABASE_URL || '').trim();
+  if (viteSupaUrl && !/^https?:\/\//i.test(viteSupaUrl)) {
+    delete process.env.VITE_SUPABASE_URL;
+  }
+  const viteAnonKey = (process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  if (viteAnonKey.startsWith('sb_secret_')) {
+    delete process.env.VITE_SUPABASE_ANON_KEY;
+  }
+  const vitePubKey = (process.env.VITE_SUPABASE_PUBLISHABLE_KEY || '').trim();
+  if (vitePubKey.startsWith('sb_secret_')) {
+    delete process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+  }
+
   return {
     plugins: [
       react(),

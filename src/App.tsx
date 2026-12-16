@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
 import {
   Award,
   Bell,
@@ -11,6 +10,7 @@ import {
   ListChecks,
   LogIn,
   LogOut,
+  Mail,
   Settings,
   Shield,
   Wallet,
@@ -25,13 +25,18 @@ import { TaskExecutionModal } from './components/TaskExecutionModal';
 import { TasksView } from './components/TasksView';
 import { WalletView } from './components/WalletView';
 import {
-  auth,
   authFetch,
+  getCurrentSupabaseUser,
   getTelegramSessionToken,
+  initSupabaseClient,
+  isSupabaseConfigured,
   logOut,
+  onSupabaseAuthChange,
   setTelegramSessionToken,
+  signInWithEmail,
   signInWithGoogle,
-} from './lib/firebase';
+  signUpWithEmail,
+} from './lib/supabase';
 import type {
   BootstrapPayload,
   NotificationItem,
@@ -52,15 +57,26 @@ export default function App() {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authDisplayName, setAuthDisplayName] = useState('');
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authMessage, setAuthMessage] = useState('');
   const [authError, setAuthError] = useState('');
+  const [supabaseReady, setSupabaseReady] = useState(() => isSupabaseConfigured());
 
   const loadBootstrap = useCallback(async () => {
     try {
-      const hasSession = Boolean(auth.currentUser || getTelegramSessionToken());
+      const hasSession = Boolean(getCurrentSupabaseUser() || getTelegramSessionToken());
       const res = hasSession
         ? await authFetch('/api/bootstrap')
         : await fetch('/api/bootstrap');
       const data = (await res.json()) as BootstrapPayload;
+      if (data.authConfig?.configured) {
+        initSupabaseClient(data.authConfig.supabaseUrl, data.authConfig.supabaseAnonKey);
+        setSupabaseReady(true);
+      }
       setBootstrap(data);
       if (data.user) {
         setUser(data.user);
@@ -71,7 +87,7 @@ export default function App() {
   }, []);
 
   const loadProfileAndNotifications = useCallback(async () => {
-    if (!auth.currentUser && !getTelegramSessionToken()) return;
+    if (!getCurrentSupabaseUser() && !getTelegramSessionToken()) return;
     try {
       const res = await authFetch('/api/me');
       if (!res.ok) return;
@@ -136,9 +152,9 @@ export default function App() {
       }
     }
 
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+    const unsub = onSupabaseAuthChange(async (sbUser) => {
       setAuthReady(true);
-      if (fbUser) {
+      if (sbUser) {
         try {
           const pendingRef = sessionStorage.getItem('sl_pending_ref') || undefined;
           const res = await authFetch('/api/auth/session', {
@@ -166,8 +182,38 @@ export default function App() {
     return () => unsub();
   }, [loadBootstrap, loadProfileAndNotifications]);
 
+  const handleEmailAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthMessage('');
+    if (!authEmail.trim() || !authPassword) {
+      setAuthError('Please enter your email and password.');
+      return;
+    }
+    setAuthSubmitting(true);
+    try {
+      if (authMode === 'signup') {
+        const res = await signUpWithEmail(authEmail.trim(), authPassword, authDisplayName.trim() || undefined);
+        if (res.needsEmailConfirmation) {
+          setAuthMessage('Account created. Check your email inbox to confirm your address before signing in.');
+          setAuthSubmitting(false);
+          return;
+        }
+      } else {
+        await signInWithEmail(authEmail.trim(), authPassword);
+      }
+      setShowAuthModal(false);
+      setAuthPassword('');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
   const handleGoogleSignIn = async () => {
     setAuthError('');
+    setAuthMessage('');
     try {
       await signInWithGoogle();
       setShowAuthModal(false);
@@ -348,6 +394,7 @@ export default function App() {
         ) : activeTab === 'jobs' ? (
           <JobsView
             user={user}
+            categories={bootstrap.socialCategories}
             onRequireAuth={() => setShowAuthModal(true)}
             onRefresh={() => {
               loadBootstrap();
@@ -599,7 +646,7 @@ export default function App() {
             <div className="space-y-2 text-xs text-emerald-200/80">
               <p className="flex items-center gap-2">
                 <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
-                <span>Verified Google Sign-In & Telegram Mini App session protection</span>
+                <span>Supabase Auth & Telegram Mini App session protection</span>
               </p>
               <p className="flex items-center gap-2">
                 <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
@@ -607,16 +654,114 @@ export default function App() {
               </p>
             </div>
 
+            {!supabaseReady && (
+              <div className="text-xs text-amber-200 bg-amber-950/40 border border-amber-400/30 rounded-xl p-3">
+                Supabase Auth is not configured yet. Add <span className="font-mono">SUPABASE_URL</span> and{' '}
+                <span className="font-mono">SUPABASE_ANON_KEY</span> to your environment variables.
+              </div>
+            )}
+
             {authError && (
               <p className="text-xs text-red-300 bg-red-950/40 border border-red-400/30 rounded-xl p-3">
                 {authError}
               </p>
             )}
 
+            {authMessage && (
+              <p className="text-xs text-emerald-200 bg-emerald-950/50 border border-emerald-400/30 rounded-xl p-3">
+                {authMessage}
+              </p>
+            )}
+
+            <div className="flex rounded-xl bg-[#071A13] p-1 border border-emerald-500/20 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('signin');
+                  setAuthError('');
+                  setAuthMessage('');
+                }}
+                className={`flex-1 py-2 rounded-lg transition-colors ${
+                  authMode === 'signin'
+                    ? 'bg-[#D4AF37] text-[#06130E]'
+                    : 'text-emerald-200/75 hover:text-white'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('signup');
+                  setAuthError('');
+                  setAuthMessage('');
+                }}
+                className={`flex-1 py-2 rounded-lg transition-colors ${
+                  authMode === 'signup'
+                    ? 'bg-[#D4AF37] text-[#06130E]'
+                    : 'text-emerald-200/75 hover:text-white'
+                }`}
+              >
+                Create Account
+              </button>
+            </div>
+
+            <form onSubmit={handleEmailAuth} className="space-y-3">
+              {authMode === 'signup' && (
+                <input
+                  type="text"
+                  value={authDisplayName}
+                  onChange={(e) => setAuthDisplayName(e.target.value)}
+                  placeholder="Display Name (optional)"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#071A13] border border-emerald-500/25 text-sm text-white placeholder:text-emerald-300/45 focus:outline-none focus:border-[#D4AF37]"
+                />
+              )}
+              <input
+                type="email"
+                required
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                placeholder="Email address"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#071A13] border border-emerald-500/25 text-sm text-white placeholder:text-emerald-300/45 focus:outline-none focus:border-[#D4AF37]"
+              />
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                placeholder="Password (min. 6 characters)"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#071A13] border border-emerald-500/25 text-sm text-white placeholder:text-emerald-300/45 focus:outline-none focus:border-[#D4AF37]"
+              />
+              <button
+                type="submit"
+                disabled={authSubmitting || !supabaseReady}
+                className="w-full min-h-[46px] rounded-xl gold-gradient-btn text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                <Mail size={16} />
+                <span>
+                  {authSubmitting
+                    ? 'Please wait...'
+                    : authMode === 'signin'
+                      ? 'Sign In with Email'
+                      : 'Create Supabase Account'}
+                </span>
+              </button>
+            </form>
+
+            <div className="relative flex items-center py-1">
+              <div className="flex-grow border-t border-emerald-500/20" />
+              <span className="px-3 text-[11px] uppercase tracking-wider text-emerald-300/60">
+                or
+              </span>
+              <div className="flex-grow border-t border-emerald-500/20" />
+            </div>
+
             <button
               type="button"
               onClick={handleGoogleSignIn}
-              className="w-full min-h-[48px] rounded-xl gold-gradient-btn text-sm font-semibold flex items-center justify-center gap-2"
+              disabled={!supabaseReady}
+              className="w-full min-h-[44px] rounded-xl border border-[#D4AF37]/40 bg-[#0B1F17] hover:bg-emerald-950/60 text-sm font-semibold text-[#F3D37A] flex items-center justify-center gap-2 disabled:opacity-50"
             >
               <LogIn size={16} />
               <span>Continue with Google</span>

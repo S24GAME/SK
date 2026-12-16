@@ -17,8 +17,9 @@ import {
   Wallet,
   Youtube,
 } from 'lucide-react';
-import { authFetch } from '../lib/firebase';
+import { authFetch } from '../lib/supabase';
 import {
+  extractTargetHandle,
   safeHref,
   type BootstrapPayload,
   type OfficialLink,
@@ -364,46 +365,64 @@ export function HomeView({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {featuredTasks.map((task) => (
-            <div
-              key={task.id}
-              className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 hover:border-[#D4AF37]/35 transition-colors"
-            >
-              <div className="flex items-start gap-3">
-                <PlatformIcon platform={task.platform} />
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-sm sm:text-base font-semibold text-white line-clamp-1">
-                    {task.title}
-                  </h3>
-                  <p className="text-xs text-emerald-200/75 mt-1 line-clamp-2">
-                    {task.description}
-                  </p>
+          {featuredTasks.map((task) => {
+            const handle = extractTargetHandle(task.targetHandle, task.targetUrl);
+            return (
+              <div
+                key={task.id}
+                className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 hover:border-[#D4AF37]/35 transition-colors"
+              >
+                <div className="flex items-start gap-3">
+                  <PlatformIcon platform={task.platform} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                      <span className="text-[#F3D37A]">{task.platform}</span>
+                      <span className="text-emerald-400/50">·</span>
+                      <span className="text-emerald-200">{task.taskType || 'Follow'}</span>
+                      <span className="text-emerald-400/50">·</span>
+                      <span className="font-mono-num text-emerald-300/85 truncate">{handle}</span>
+                    </div>
+                    <h3 className="text-sm sm:text-base font-semibold text-white line-clamp-1 mt-0.5">
+                      {task.title}
+                    </h3>
+                    <p className="text-xs text-emerald-200/75 mt-1 line-clamp-2">
+                      {task.description}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span className="font-mono-num text-base font-bold text-[#F3D37A]">
+                      ${Number(task.reward).toFixed(2)}
+                    </span>
+                    <p className="text-[10px] text-emerald-300/70">USD</p>
+                  </div>
                 </div>
-                <span className="font-mono-num text-base font-bold text-[#F3D37A] shrink-0">
-                  +${Number(task.reward).toFixed(2)}
-                </span>
-              </div>
 
-              <div className="flex items-center justify-between gap-3 pt-3 border-t border-emerald-500/15">
-                <div className="flex items-center gap-2 text-xs text-emerald-300/75 truncate">
-                  <span>{task.estimatedTime}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{task.difficulty}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono-num">
-                    {task.remainingSlots} left / {task.participantCount} joined
-                  </span>
+                <div className="flex items-center justify-between gap-3 pt-3 border-t border-emerald-500/15">
+                  <div className="flex items-center gap-2 text-xs text-emerald-300/75 truncate">
+                    {task.isAiVerified && (
+                      <>
+                        <span className="flex items-center gap-1 text-emerald-300">
+                          <ShieldCheck size={13} />
+                          <span>AI Verified</span>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                      </>
+                    )}
+                    <span>{task.estimatedTime}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono-num">{task.remainingSlots} slots left</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onStartTask(task)}
+                    className="min-h-[40px] px-4 rounded-xl gold-gradient-btn text-xs font-semibold whitespace-nowrap shrink-0"
+                  >
+                    ▶ Start Task
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onStartTask(task)}
-                  className="min-h-[40px] px-4 rounded-xl gold-gradient-btn text-xs font-semibold whitespace-nowrap shrink-0"
-                >
-                  Start Task
-                </button>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 
@@ -424,26 +443,30 @@ export function HomeView({
                   <PlatformIcon platform={task.platform} size={16} />
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-emerald-50 truncate">{task.title}</p>
-                    <p className="text-xs text-emerald-300/70 flex items-center gap-1.5 mt-0.5">
+                    <p className="text-xs text-emerald-300/70 flex items-center gap-1.5 mt-0.5 truncate">
                       <CheckCircle2 size={12} className="text-emerald-400 shrink-0" />
                       <span>AI Verified</span>
                       <span aria-hidden="true">·</span>
-                      <span>{task.platform}</span>
+                      <span>{task.platform} {task.taskType || 'Follow'}</span>
                       <span aria-hidden="true">·</span>
-                      <span className="font-mono-num">{task.remainingSlots} slots</span>
+                      <span className="font-mono-num truncate">
+                        {extractTargetHandle(task.targetHandle, task.targetUrl)}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-num">{task.remainingSlots} left</span>
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
                   <span className="font-mono-num text-sm font-bold text-[#F3D37A]">
-                    +${Number(task.reward).toFixed(2)}
+                    ${Number(task.reward).toFixed(2)} USD
                   </span>
                   <button
                     type="button"
                     onClick={() => onStartTask(task)}
                     className="min-h-[38px] px-3.5 rounded-lg border border-[#D4AF37]/35 bg-[#D4AF37]/10 text-[#F3D37A] text-xs font-semibold hover:bg-[#D4AF37]/20 whitespace-nowrap"
                   >
-                    Start
+                    ▶ Start Task
                   </button>
                 </div>
               </div>

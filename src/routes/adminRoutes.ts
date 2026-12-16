@@ -1,5 +1,5 @@
 import express from 'express';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, lt, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   appSettings,
@@ -19,7 +19,12 @@ import {
   users,
   withdrawals,
 } from '../db/schema.ts';
-import { DEFAULT_SETTINGS, getPlatformSettings } from '../db/seed.ts';
+import {
+  DEFAULT_SETTINGS,
+  getPlatformSettings,
+  getSocialCategories,
+  type SocialCategoryConfig,
+} from '../db/seed.ts';
 import { ROLES, type AppRole } from '../lib/rbac.ts';
 import { adjustUserScore, creditApprovedSubmission } from '../lib/wallet.ts';
 import {
@@ -295,16 +300,23 @@ export function createAdminRouter() {
         res.status(400).json({ error: 'Title, description, platform, and targetUrl are required.' });
         return;
       }
-      const slots = Number(body.totalSlots || 100);
+      const reward = Number(body.reward || 0.25);
+      if (!Number.isFinite(reward) || reward < 0.01) {
+        res.status(400).json({ error: 'Reward must be at least $0.01 USD.' });
+        return;
+      }
+      const slots = Math.max(1, Math.floor(Number(body.totalSlots || 100)));
       const [created] = await db
         .insert(tasks)
         .values({
-          title: body.title,
-          description: body.description,
-          instructions: body.instructions || body.description,
+          title: body.title.trim().slice(0, 140),
+          description: body.description.trim().slice(0, 2000),
+          instructions: (body.instructions || body.description).trim().slice(0, 2000),
           platform: body.platform,
-          category: body.category || 'Official',
-          reward: Number(body.reward || 0.5),
+          taskType: body.taskType || 'Follow',
+          targetHandle: body.targetHandle || '',
+          category: body.category || 'Social Growth',
+          reward,
           estimatedTime: body.estimatedTime || '2 min',
           difficulty: body.difficulty || 'Easy',
           targetUrl: body.targetUrl,
@@ -318,7 +330,10 @@ export function createAdminRouter() {
           language: body.language || 'English',
         })
         .returning();
-      await logAdminAction(req, 'CREATE_TASK', 'task', created.id, { title: created.title });
+      await logAdminAction(req, 'CREATE_TASK', 'task', created.id, {
+        title: created.title,
+        rewardUsd: created.reward,
+      });
       res.json({ task: created });
     } catch (error) {
       console.error('Create admin task error:', error);
@@ -330,10 +345,20 @@ export function createAdminRouter() {
     try {
       const taskId = Number(req.params['id']);
       const body = req.body as Partial<typeof tasks.$inferInsert>;
+      if (body.reward !== undefined) {
+        const nextReward = Number(body.reward);
+        if (!Number.isFinite(nextReward) || nextReward < 0.01) {
+          res.status(400).json({ error: 'Reward must be at least $0.01 USD.' });
+          return;
+        }
+      }
       const [updated] = await db
         .update(tasks)
         .set({
           ...(body.title !== undefined ? { title: body.title } : {}),
+          ...(body.taskType !== undefined ? { taskType: body.taskType } : {}),
+          ...(body.targetHandle !== undefined ? { targetHandle: body.targetHandle } : {}),
+          ...(body.category !== undefined ? { category: body.category } : {}),
           ...(body.status !== undefined ? { status: body.status } : {}),
           ...(body.isFeatured !== undefined ? { isFeatured: body.isFeatured } : {}),
           ...(body.reward !== undefined ? { reward: Number(body.reward) } : {}),
@@ -352,6 +377,130 @@ export function createAdminRouter() {
       res.status(500).json({ error: 'Failed to update task.' });
     }
   });
+
+  // Approve, Reject (with USD escrow refund), Pause, or Edit Reward on user-posted or admin tasks
+  router.post(
+    '/tasks/:id/moderate',
+    requirePermission('tasks:manage'),
+    async (req: AuthRequest, res) => {
+      try {
+        const taskId = Number(req.params['id']);
+        const { decision, reward, note } = req.body as {
+          decision?: 'approved' | 'rejected' | 'paused' | 'active';
+          reward?: number;
+          note?: string;
+        };
+        if (
+          decision !== 'approved' &&
+          decision !== 'rejected' &&
+          decision !== 'paused' &&
+          decision !== 'active'
+        ) {
+          res.status(400).json({ error: 'Invalid moderation decision.' });
+          return;
+        }
+        if (reward !== undefined && (!Number.isFinite(Number(reward)) || Number(reward) < 0.01)) {
+          res.status(400).json({ error: 'Reward must be at least $0.01 USD.' });
+          return;
+        }
+
+        const result = await db.transaction(async (tx) => {
+          const [job] = await tx.select().from(tasks).where(eq(tasks.id, taskId)).limit(1);
+          if (!job) throw new Error('TASK_NOT_FOUND');
+
+          if (decision === 'rejected') {
+            const refund = job.isUserJob ? Number(job.budgetRemaining) : 0;
+            if (refund > 0 && job.creatorUserId) {
+              const [creator] = await tx
+                .select()
+                .from(users)
+                .where(eq(users.id, job.creatorUserId))
+                .limit(1);
+              if (creator) {
+                const balBefore = Number(creator.walletBalance);
+                const balAfter = Number((balBefore + refund).toFixed(4));
+                await tx
+                  .update(users)
+                  .set({
+                    walletBalance: balAfter,
+                    reservedBalance: Math.max(
+                      0,
+                      Number((Number(creator.reservedBalance) - refund).toFixed(4)),
+                    ),
+                    updatedAt: new Date(),
+                  })
+                  .where(eq(users.id, creator.id));
+                await tx.insert(transactions).values({
+                  userId: creator.id,
+                  type: 'job_refund',
+                  amount: refund,
+                  balanceBefore: balBefore,
+                  balanceAfter: balAfter,
+                  referenceType: 'job',
+                  referenceId: String(job.id),
+                  description: `Refunded $${refund.toFixed(2)} USD for rejected task "${job.title}"`,
+                });
+              }
+            }
+            const [updated] = await tx
+              .update(tasks)
+              .set({
+                status: 'rejected',
+                budgetRemaining: 0,
+                remainingSlots: 0,
+                updatedAt: new Date(),
+              })
+              .where(eq(tasks.id, taskId))
+              .returning();
+            if (job.creatorUserId) {
+              await tx.insert(notifications).values({
+                userId: job.creatorUserId,
+                title: 'Posted Task Rejected',
+                body:
+                  note ||
+                  `Your task "${job.title}" was rejected by moderation. Any remaining USD escrow has been refunded.`,
+                type: 'warning',
+              });
+            }
+            return updated;
+          }
+
+          const nextStatus = decision === 'approved' ? 'active' : decision;
+          const [updated] = await tx
+            .update(tasks)
+            .set({
+              status: nextStatus,
+              ...(reward !== undefined ? { reward: Number(reward) } : {}),
+              updatedAt: new Date(),
+            })
+            .where(eq(tasks.id, taskId))
+            .returning();
+          if (decision === 'approved' && job.creatorUserId) {
+            await tx.insert(notifications).values({
+              userId: job.creatorUserId,
+              title: 'Posted Task Approved',
+              body: `Your task "${job.title}" is now live in the marketplace.`,
+              type: 'success',
+            });
+          }
+          return updated;
+        });
+
+        await logAdminAction(req, `MODERATE_TASK_${decision.toUpperCase()}`, 'task', taskId, {
+          reward,
+          note,
+        });
+        res.json({ task: result });
+      } catch (error) {
+        if (error instanceof Error && error.message === 'TASK_NOT_FOUND') {
+          res.status(404).json({ error: 'Task not found.' });
+          return;
+        }
+        console.error('Moderate task error:', error);
+        res.status(500).json({ error: 'Failed to moderate task.' });
+      }
+    },
+  );
 
   router.delete('/tasks/:id', requirePermission('tasks:manage'), async (req: AuthRequest, res) => {
     try {
@@ -1184,6 +1333,9 @@ export function createAdminRouter() {
         ...(incoming.continueDelaySeconds !== undefined
           ? { continueDelaySeconds: Number(incoming.continueDelaySeconds) }
           : {}),
+        ...(incoming.requireAdminApprovalForJobs !== undefined
+          ? { requireAdminApprovalForJobs: Boolean(incoming.requireAdminApprovalForJobs) }
+          : {}),
       };
 
       await db
@@ -1208,6 +1360,158 @@ export function createAdminRouter() {
     } catch (error) {
       console.error('Update settings error:', error);
       res.status(500).json({ error: 'Failed to save settings.' });
+    }
+  });
+
+  // Marketplace Reports & Fraud Detection
+  router.get('/reports', requirePermission('dashboard:view'), async (_req, res) => {
+    try {
+      const [
+        walletTotals,
+        pendingDepSum,
+        pendingWdSum,
+        subStats,
+        platformStats,
+        suspiciousUsers,
+        flaggedSubmissions,
+      ] = await Promise.all([
+        db
+          .select({
+            totalWallets: sql<number>`coalesce(sum(${users.walletBalance}), 0)::float`,
+            totalEscrow: sql<number>`coalesce(sum(${users.reservedBalance}), 0)::float`,
+            totalPaidOut: sql<number>`coalesce(sum(${users.totalEarnings}), 0)::float`,
+          })
+          .from(users),
+        db
+          .select({ total: sql<number>`coalesce(sum(${deposits.amount}), 0)::float` })
+          .from(deposits)
+          .where(eq(deposits.status, 'pending')),
+        db
+          .select({ total: sql<number>`coalesce(sum(${withdrawals.amount}), 0)::float` })
+          .from(withdrawals)
+          .where(eq(withdrawals.status, 'pending')),
+        db
+          .select({
+            total: sql<number>`count(*)::int`,
+            approved: sql<number>`count(*) filter (where ${submissions.status} = 'approved')::int`,
+            needsReview: sql<number>`count(*) filter (where ${submissions.status} = 'needs_review')::int`,
+            rejected: sql<number>`count(*) filter (where ${submissions.status} = 'rejected')::int`,
+          })
+          .from(submissions),
+        db
+          .select({
+            platform: tasks.platform,
+            taskCount: sql<number>`count(*)::int`,
+            openSlots: sql<number>`coalesce(sum(${tasks.remainingSlots}), 0)::int`,
+            avgRewardUsd: sql<number>`coalesce(avg(${tasks.reward}), 0)::float`,
+          })
+          .from(tasks)
+          .where(eq(tasks.status, 'active'))
+          .groupBy(tasks.platform),
+        db
+          .select()
+          .from(users)
+          .where(or(lt(users.honorScore, 75), lt(users.trustScore, 40), eq(users.isSuspended, true)))
+          .orderBy(users.honorScore)
+          .limit(20),
+        db
+          .select({
+            submission: submissions,
+            userName: users.displayName,
+            userEmail: users.email,
+            taskTitle: tasks.title,
+            taskPlatform: tasks.platform,
+          })
+          .from(submissions)
+          .innerJoin(users, eq(submissions.userId, users.id))
+          .innerJoin(tasks, eq(submissions.taskId, tasks.id))
+          .where(and(or(eq(submissions.status, 'rejected'), eq(submissions.status, 'needs_review'))))
+          .orderBy(desc(submissions.createdAt))
+          .limit(25),
+      ]);
+
+      res.json({
+        financials: {
+          totalUserWalletsUsd: Number((walletTotals[0]?.totalWallets || 0).toFixed(2)),
+          totalEscrowUsd: Number((walletTotals[0]?.totalEscrow || 0).toFixed(2)),
+          totalPaidOutUsd: Number((walletTotals[0]?.totalPaidOut || 0).toFixed(2)),
+          pendingDepositsUsd: Number((pendingDepSum[0]?.total || 0).toFixed(2)),
+          pendingWithdrawalsUsd: Number((pendingWdSum[0]?.total || 0).toFixed(2)),
+        },
+        submissionsSummary: subStats[0] || {
+          total: 0,
+          approved: 0,
+          needsReview: 0,
+          rejected: 0,
+        },
+        platformBreakdown: platformStats,
+        fraudAlerts: {
+          suspiciousUsers,
+          flaggedSubmissions,
+        },
+      });
+    } catch (error) {
+      console.error('Admin reports error:', error);
+      res.status(500).json({ error: 'Failed to load reports and fraud analysis.' });
+    }
+  });
+
+  // Social Task Categories Management
+  router.get('/categories', requirePermission('tasks:manage'), async (_req, res) => {
+    try {
+      const categories = await getSocialCategories();
+      res.json({ categories });
+    } catch (error) {
+      console.error('Load categories error:', error);
+      res.status(500).json({ error: 'Failed to load social task categories.' });
+    }
+  });
+
+  router.put('/categories', requirePermission('tasks:manage'), async (req: AuthRequest, res) => {
+    try {
+      const { categories } = req.body as { categories?: SocialCategoryConfig[] };
+      if (!Array.isArray(categories) || categories.length === 0) {
+        res.status(400).json({ error: 'Provide at least one category.' });
+        return;
+      }
+      const sanitized = categories
+        .map((c, idx) => ({
+          id: String(c.id || `cat_${idx}_${Date.now()}`).slice(0, 60),
+          name: String(c.name || '').trim().slice(0, 60),
+          description: String(c.description || '').trim().slice(0, 160),
+          isEnabled: Boolean(c.isEnabled),
+        }))
+        .filter((c) => c.name.length >= 2);
+
+      if (sanitized.length === 0) {
+        res.status(400).json({ error: 'Invalid categories list.' });
+        return;
+      }
+
+      await db
+        .insert(appSettings)
+        .values({
+          key: 'social_categories',
+          valueJson: { categories: sanitized },
+          updatedByUserId: req.dbUser!.id,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: appSettings.key,
+          set: {
+            valueJson: { categories: sanitized },
+            updatedByUserId: req.dbUser!.id,
+            updatedAt: new Date(),
+          },
+        });
+
+      await logAdminAction(req, 'UPDATE_SOCIAL_CATEGORIES', 'settings', 'social_categories', {
+        count: sanitized.length,
+      });
+      res.json({ categories: sanitized });
+    } catch (error) {
+      console.error('Save categories error:', error);
+      res.status(500).json({ error: 'Failed to save social task categories.' });
     }
   });
 

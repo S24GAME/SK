@@ -55,6 +55,8 @@ export const tasks = pgTable('tasks', {
   description: text('description').notNull(),
   instructions: text('instructions').notNull().default(''),
   platform: text('platform').notNull(),
+  taskType: text('task_type').notNull().default('Follow'),
+  targetHandle: text('target_handle').notNull().default(''),
   category: text('category').notNull().default('Social Growth'),
   reward: doublePrecision('reward').notNull(),
   estimatedTime: text('estimated_time').notNull().default('2 min'),

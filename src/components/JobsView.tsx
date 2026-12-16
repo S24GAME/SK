@@ -9,29 +9,40 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { authFetch } from '../lib/firebase';
-import { SUPPORTED_PLATFORMS, type TaskItem, type UserProfile } from '../types';
+import { authFetch } from '../lib/supabase';
+import {
+  SOCIAL_TASK_TYPES_BY_PLATFORM,
+  SUPPORTED_PLATFORMS,
+  USD_REWARD_PRESETS,
+  type SocialCategoryItem,
+  type TaskItem,
+  type UserProfile,
+} from '../types';
 import { PlatformIcon } from './PlatformIcon';
 
 interface JobsViewProps {
   user: UserProfile | null;
+  categories?: SocialCategoryItem[];
   onRequireAuth: () => void;
   onRefresh: () => void;
 }
 
-export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
+export function JobsView({ user, categories, onRequireAuth, onRefresh }: JobsViewProps) {
   const [tab, setTab] = useState<'post' | 'my-jobs'>('post');
   const [myJobs, setMyJobs] = useState<TaskItem[]>([]);
   const [loadingJobs, setLoadingJobs] = useState(false);
 
   const [editingJobId, setEditingJobId] = useState<number | null>(null);
+  const [platform, setPlatform] = useState<string>('TikTok');
+  const [taskType, setTaskType] = useState<string>('Follow');
+  const [targetHandle, setTargetHandle] = useState('');
+  const [targetUrl, setTargetUrl] = useState('https://www.tiktok.com/@');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [platform, setPlatform] = useState<string>('Telegram');
   const [category, setCategory] = useState('Social Growth');
-  const [rewardPerUser, setRewardPerUser] = useState('0.25');
-  const [totalSlots, setTotalSlots] = useState('20');
-  const [targetUrl, setTargetUrl] = useState('https://t.me/');
+  const [rewardPerUser, setRewardPerUser] = useState('0.10');
+  const [isCustomReward, setIsCustomReward] = useState(false);
+  const [totalSlots, setTotalSlots] = useState('25');
   const [country, setCountry] = useState('Global');
   const [language, setLanguage] = useState('English');
   const [deadline, setDeadline] = useState('');
@@ -44,8 +55,40 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
+  const platformTaskTypes = SOCIAL_TASK_TYPES_BY_PLATFORM[platform] || ['Follow', 'Like', 'Comment', 'Share'];
+  const activeCategories =
+    categories && categories.length > 0
+      ? categories
+      : [
+          { id: 'social_growth', name: 'Social Growth', description: '', isEnabled: true },
+          { id: 'video_engagement', name: 'Video Engagement', description: '', isEnabled: true },
+          { id: 'community', name: 'Community', description: '', isEnabled: true },
+          { id: 'content_virality', name: 'Content & Virality', description: '', isEnabled: true },
+        ];
+
   const computedBudget =
     (Number(rewardPerUser) || 0) * Math.max(0, Math.floor(Number(totalSlots) || 0));
+
+  const handlePlatformChange = (nextPlatform: string) => {
+    setPlatform(nextPlatform);
+    const availableTypes = SOCIAL_TASK_TYPES_BY_PLATFORM[nextPlatform] || ['Follow'];
+    setTaskType(availableTypes[0]);
+    const urlHints: Record<string, string> = {
+      TikTok: 'https://www.tiktok.com/@',
+      YouTube: 'https://www.youtube.com/@',
+      Facebook: 'https://www.facebook.com/',
+      Instagram: 'https://www.instagram.com/',
+      X: 'https://x.com/',
+      Telegram: 'https://t.me/',
+      WhatsApp: 'https://whatsapp.com/channel/',
+      Discord: 'https://discord.gg/',
+      Reddit: 'https://www.reddit.com/r/',
+      LinkedIn: 'https://www.linkedin.com/company/',
+    };
+    if (!editingJobId && urlHints[nextPlatform]) {
+      setTargetUrl(urlHints[nextPlatform]);
+    }
+  };
 
   const loadMyJobs = async () => {
     if (!user) return;
@@ -92,10 +135,12 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
   const resetForm = () => {
     setEditingJobId(null);
     setTitle('');
+    setTargetHandle('');
     setDescription('');
-    setRewardPerUser('0.25');
-    setTotalSlots('20');
-    setTargetUrl('https://t.me/');
+    setRewardPerUser('0.10');
+    setIsCustomReward(false);
+    setTotalSlots('25');
+    setTargetUrl('https://www.tiktok.com/@');
     setMediaImageUrl('');
     setMediaVideoUrl('');
   };
@@ -110,7 +155,7 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
 
     if (publish && Number(user.walletBalance) < computedBudget) {
       setError(
-        `Insufficient wallet balance: Campaign requires $${computedBudget.toFixed(2)}, but your balance is $${Number(user.walletBalance).toFixed(2)}. Deposit funds or save as draft.`,
+        `Insufficient USD wallet balance: Campaign requires $${computedBudget.toFixed(2)} USD, but your balance is $${Number(user.walletBalance).toFixed(2)} USD. Deposit funds or save as draft.`,
       );
       return;
     }
@@ -136,14 +181,17 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
           setError(data.error || 'Failed to update draft.');
           return;
         }
-        setSuccess(publish ? 'Draft published and budget reserved!' : 'Draft updated.');
+        setSuccess(publish ? 'Draft published and USD budget deducted!' : 'Draft updated.');
       } else {
         const res = await authFetch('/api/jobs', {
           method: 'POST',
           body: JSON.stringify({
-            title,
+            title: title.trim() || `${platform} ${taskType} — ${targetHandle || targetUrl}`,
             description,
+            instructions: description,
             platform,
+            taskType,
+            targetHandle,
             category,
             rewardPerUser: Number(rewardPerUser),
             totalSlots: Number(totalSlots),
@@ -159,12 +207,14 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
         });
         const data = await res.json();
         if (!res.ok) {
-          setError(data.error || 'Failed to create job.');
+          setError(data.error || 'Failed to create task campaign.');
           return;
         }
         setSuccess(
           publish
-            ? `Campaign published! $${computedBudget.toFixed(2)} reserved in escrow.`
+            ? data.job?.status === 'pending_approval'
+              ? `Task submitted for admin approval! $${computedBudget.toFixed(2)} USD reserved from wallet.`
+              : `Task published live! $${computedBudget.toFixed(2)} USD deducted into campaign escrow.`
             : 'Saved to My Jobs as Draft.',
         );
       }
@@ -208,8 +258,11 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
     setTitle(job.title);
     setDescription(job.description);
     setPlatform(job.platform);
+    setTaskType(job.taskType || 'Follow');
+    setTargetHandle(job.targetHandle || '');
     setCategory(job.category);
-    setRewardPerUser(String(job.reward));
+    setRewardPerUser(Number(job.reward).toFixed(2));
+    setIsCustomReward(!USD_REWARD_PRESETS.some((p) => Number(p) === Number(job.reward)));
     setTotalSlots(String(job.totalSlots));
     setTargetUrl(job.targetUrl);
     setCountry(job.country);
@@ -223,9 +276,10 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white">Campaigns & User Jobs</h1>
+          <h1 className="text-2xl font-bold text-white">Social Task Marketplace — Post Job</h1>
           <p className="text-xs text-emerald-300/75">
-            Create escrow-protected micro-task campaigns or manage your posted jobs.
+            Launch USD-funded social growth campaigns across TikTok, YouTube, Facebook, Instagram,
+            Telegram, X, and more.
           </p>
         </div>
 
@@ -240,7 +294,7 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
             }`}
           >
             <Plus size={14} />
-            <span>Post Job</span>
+            <span>Post Task</span>
           </button>
           <button
             type="button"
@@ -251,7 +305,7 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
                 : 'text-emerald-200/80 hover:text-white'
             }`}
           >
-            My Jobs
+            My Posted Tasks
           </button>
         </div>
       </div>
@@ -273,43 +327,19 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
         <div className="glass-panel rounded-2xl p-5 sm:p-6 space-y-5">
           <div className="flex items-center justify-between border-b border-emerald-500/15 pb-3">
             <h2 className="text-base font-bold text-white">
-              {editingJobId ? `Editing Draft #${editingJobId}` : 'Post a New Job Campaign'}
+              {editingJobId ? `Editing Draft #${editingJobId}` : 'Create Social Media Task (USD)'}
             </h2>
             <span className="text-xs text-emerald-200/80 font-mono-num">
-              Wallet: ${user ? Number(user.walletBalance).toFixed(2) : '0.00'}
+              USD Wallet: ${user ? Number(user.walletBalance).toFixed(2) : '0.00'}
             </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-emerald-200 mb-1.5">Job Title</label>
-              <input
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Subscribe & Watch 2-min Product Launch Video"
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
-              />
-            </div>
-
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-emerald-200 mb-1.5">
-                Description & Step-by-Step Instructions
-              </label>
-              <textarea
-                rows={3}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Describe exact actions users must complete and what proof to submit..."
-                className="w-full p-3.5 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
-              />
-            </div>
-
             <div>
               <label className="block text-xs font-medium text-emerald-200 mb-1.5">Platform</label>
               <select
                 value={platform}
-                onChange={(e) => setPlatform(e.target.value)}
+                onChange={(e) => handlePlatformChange(e.target.value)}
                 className="w-full min-h-[44px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
               >
                 {SUPPORTED_PLATFORMS.map((p) => (
@@ -321,32 +351,124 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-200 mb-1.5">Category</label>
-              <input
-                type="text"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
-              />
+              <label className="block text-xs font-medium text-emerald-200 mb-1.5">Task Type</label>
+              <select
+                value={taskType}
+                onChange={(e) => setTaskType(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
+              >
+                {platformTaskTypes.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
               <label className="block text-xs font-medium text-emerald-200 mb-1.5">
-                Reward per User ($)
+                Username / Page / Channel Handle
               </label>
               <input
-                type="number"
-                step="0.05"
-                min="0.05"
-                value={rewardPerUser}
-                onChange={(e) => setRewardPerUser(e.target.value)}
+                type="text"
+                value={targetHandle}
+                onChange={(e) => setTargetHandle(e.target.value)}
+                placeholder="e.g. @random_username"
                 className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm font-mono-num text-white focus:outline-none focus:border-[#D4AF37]"
               />
             </div>
 
             <div>
               <label className="block text-xs font-medium text-emerald-200 mb-1.5">
-                Total Slots
+                Page / Channel / Video URL
+              </label>
+              <input
+                type="url"
+                value={targetUrl}
+                onChange={(e) => setTargetUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-medium text-emerald-200 mb-1.5">Task Title</label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={`e.g. ${platform} ${taskType} — ${targetHandle || '@username'}`}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-medium text-emerald-200 mb-1.5">
+                Instructions for Workers
+              </label>
+              <textarea
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Explain exact steps to complete this task and what proof screenshot/URL is required..."
+                className="w-full p-3.5 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
+              />
+            </div>
+
+            {/* USD Reward Preset Selector + Custom Amount */}
+            <div className="md:col-span-2 space-y-2">
+              <label className="block text-xs font-medium text-emerald-200">
+                Reward per Worker (USD $)
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {USD_REWARD_PRESETS.map((preset) => {
+                  const active = !isCustomReward && Number(rewardPerUser) === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        setIsCustomReward(false);
+                        setRewardPerUser(preset.toFixed(2));
+                      }}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-mono-num font-semibold border transition-colors ${
+                        active
+                          ? 'border-[#D4AF37] bg-[#D4AF37] text-[#06130E]'
+                          : 'border-emerald-500/25 bg-[#06130E] text-emerald-100 hover:border-[#D4AF37]/50'
+                      }`}
+                    >
+                      ${preset.toFixed(2)}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setIsCustomReward(true)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                    isCustomReward
+                      ? 'border-[#D4AF37] bg-[#D4AF37] text-[#06130E]'
+                      : 'border-emerald-500/25 bg-[#06130E] text-emerald-100 hover:border-[#D4AF37]/50'
+                  }`}
+                >
+                  Custom Amount
+                </button>
+              </div>
+              {isCustomReward && (
+                <input
+                  type="number"
+                  step="0.05"
+                  min="0.05"
+                  value={rewardPerUser}
+                  onChange={(e) => setRewardPerUser(e.target.value)}
+                  placeholder="Enter custom USD reward (min $0.05)"
+                  className="w-full sm:w-64 min-h-[42px] px-3.5 rounded-xl bg-[#06130E] border border-[#D4AF37]/40 text-sm font-mono-num text-white focus:outline-none focus:border-[#D4AF37]"
+                />
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-emerald-200 mb-1.5">
+                Total Workers (Slots)
               </label>
               <input
                 type="number"
@@ -358,16 +480,18 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-200 mb-1.5">
-                Target URL
-              </label>
-              <input
-                type="url"
-                value={targetUrl}
-                onChange={(e) => setTargetUrl(e.target.value)}
-                placeholder="https://..."
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
-              />
+              <label className="block text-xs font-medium text-emerald-200 mb-1.5">Category</label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
+              >
+                {activeCategories.map((c) => (
+                  <option key={c.id} value={c.name}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -388,31 +512,21 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-200 mb-1.5">Country</label>
-              <input
-                type="text"
-                value={country}
-                onChange={(e) => setCountry(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-emerald-200 mb-1.5">Language</label>
-              <input
-                type="text"
-                value={language}
-                onChange={(e) => setLanguage(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
-              />
-            </div>
-
-            <div>
               <label className="block text-xs font-medium text-emerald-200 mb-1.5">Deadline</label>
               <input
                 type="date"
                 value={deadline}
                 onChange={(e) => setDeadline(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-emerald-200 mb-1.5">Country</label>
+              <input
+                type="text"
+                value={country}
+                onChange={(e) => setCountry(e.target.value)}
                 className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
               />
             </div>
@@ -443,9 +557,9 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
 
           <div className="glass-card-subtle rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <p className="text-xs text-emerald-300/75">Total Campaign Escrow Budget</p>
+              <p className="text-xs text-emerald-300/75">Total Budget (Deducted from USD Wallet)</p>
               <p className="font-mono-num text-2xl font-bold text-[#F3D37A]">
-                ${computedBudget.toFixed(2)}
+                ${computedBudget.toFixed(2)} USD
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
@@ -464,7 +578,7 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
                 className="min-h-[44px] px-5 rounded-xl gold-gradient-btn text-xs font-semibold flex items-center gap-2 whitespace-nowrap"
               >
                 {busy && <Loader2 size={15} className="animate-spin" />}
-                <span>Publish & Reserve Budget</span>
+                <span>Publish & Deduct ${computedBudget.toFixed(2)}</span>
               </button>
             </div>
           </div>
@@ -488,13 +602,13 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
             </div>
           ) : myJobs.length === 0 ? (
             <div className="glass-panel rounded-2xl p-8 text-center space-y-3">
-              <p className="text-sm font-semibold text-white">No campaigns posted yet</p>
+              <p className="text-sm font-semibold text-white">No social tasks posted yet</p>
               <button
                 type="button"
                 onClick={() => setTab('post')}
                 className="min-h-[42px] px-4 rounded-xl gold-gradient-btn text-xs font-semibold"
               >
-                Create First Job
+                Create First Social Task
               </button>
             </div>
           ) : (
@@ -506,9 +620,12 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
                     <div className="min-w-0">
                       <h3 className="text-base font-semibold text-white truncate">{job.title}</h3>
                       <p className="text-xs text-emerald-300/75 font-mono-num">
-                        Status: <span className="text-[#F3D37A] capitalize">{job.status}</span> ·{' '}
-                        {job.participantCount} / {job.totalSlots} participants · Budget Left $
-                        {Number(job.budgetRemaining).toFixed(2)}
+                        {job.platform} · {job.taskType || 'Follow'} ·{' '}
+                        <span className="text-[#F3D37A] capitalize">
+                          {job.status.replace('_', ' ')}
+                        </span>{' '}
+                        · {job.participantCount}/{job.totalSlots} workers · Budget Left $
+                        {Number(job.budgetRemaining).toFixed(2)} USD
                       </p>
                     </div>
                   </div>
@@ -554,6 +671,7 @@ export function JobsView({ user, onRequireAuth, onRefresh }: JobsViewProps) {
                     )}
                     {(job.status === 'active' ||
                       job.status === 'paused' ||
+                      job.status === 'pending_approval' ||
                       job.status === 'draft') && (
                       <button
                         type="button"

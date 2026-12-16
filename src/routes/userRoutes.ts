@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import express from 'express';
 import multer from 'multer';
-import { and, desc, eq, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   banners,
@@ -22,7 +22,7 @@ import {
   users,
   withdrawals,
 } from '../db/schema.ts';
-import { ensureSeedData, getPlatformSettings } from '../db/seed.ts';
+import { ensureSeedData, getPlatformSettings, getSocialCategories } from '../db/seed.ts';
 import {
   runHighThinkingAnalysis,
   runMapsGroundedDiscovery,
@@ -30,6 +30,7 @@ import {
   verifyTaskProofWithAI,
 } from '../lib/gemini.ts';
 import { adjustUserScore, creditApprovedSubmission } from '../lib/wallet.ts';
+import { getSupabasePublicConfig } from '../lib/supabase-admin.ts';
 import {
   generateReferralCode,
   optionalAuth,
@@ -74,6 +75,41 @@ const upload = multer({
     }
   },
 });
+
+function deriveTargetHandle(explicitHandle?: string, targetUrl?: string): string {
+  const clean = (explicitHandle || '').trim();
+  if (clean) return clean.slice(0, 80);
+  if (!targetUrl) return '@official';
+  try {
+    const parsed = new URL(targetUrl);
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    const last = segments[segments.length - 1] || parsed.hostname.replace(/^www\./, '');
+    if (last.startsWith('@')) return last.slice(0, 80);
+    if (/^(t\.me|telegram\.me)$/i.test(parsed.hostname) && segments[0]) {
+      return `@${segments[0].replace(/^@/, '')}`.slice(0, 80);
+    }
+    if (segments[0]?.startsWith('@')) return segments[0].slice(0, 80);
+    return `@${last.replace(/^@/, '')}`.slice(0, 80);
+  } catch {
+    return '@official';
+  }
+}
+
+async function getUserPendingEarnings(userId: number): Promise<number> {
+  const [row] = await db
+    .select({
+      pending: sql<number>`coalesce(sum(${tasks.reward}), 0)::float`,
+    })
+    .from(submissions)
+    .innerJoin(tasks, eq(submissions.taskId, tasks.id))
+    .where(
+      and(
+        eq(submissions.userId, userId),
+        inArray(submissions.status, ['pending', 'ai_checking', 'needs_review']),
+      ),
+    );
+  return Number((row?.pending || 0).toFixed(2));
+}
 
 function isSafeHttpUrl(urlStr: string): boolean {
   if (!urlStr) return false;
@@ -132,54 +168,59 @@ export function createUserRouter() {
   router.get('/bootstrap', optionalAuth, async (req: AuthRequest, res) => {
     try {
       await ensureSeedData();
-      const [links, activeBanners, activeTasks, settings, topEarners, counts] = await Promise.all([
-        db
-          .select()
-          .from(officialLinks)
-          .where(eq(officialLinks.isEnabled, true))
-          .orderBy(officialLinks.sortOrder),
-        db
-          .select()
-          .from(banners)
-          .where(eq(banners.isEnabled, true))
-          .orderBy(banners.sortOrder),
-        db
-          .select()
-          .from(tasks)
-          .where(eq(tasks.status, 'active'))
-          .orderBy(desc(tasks.isFeatured), desc(tasks.createdAt))
-          .limit(30),
-        getPlatformSettings(),
-        db
-          .select({
-            id: users.id,
-            displayName: users.displayName,
-            avatarUrl: users.avatarUrl,
-            totalEarnings: users.totalEarnings,
-            honorScore: users.honorScore,
-            isPremium: users.isPremium,
-          })
-          .from(users)
-          .orderBy(desc(users.totalEarnings))
-          .limit(10),
-        db
-          .select({
-            totalUsers: sql<number>`count(*)::int`,
-            totalPaidOut: sql<number>`coalesce(sum(${users.totalEarnings}), 0)::float`,
-          })
-          .from(users),
-      ]);
+      const [links, activeBanners, activeTasks, settings, categories, topEarners, counts] =
+        await Promise.all([
+          db
+            .select()
+            .from(officialLinks)
+            .where(eq(officialLinks.isEnabled, true))
+            .orderBy(officialLinks.sortOrder),
+          db
+            .select()
+            .from(banners)
+            .where(eq(banners.isEnabled, true))
+            .orderBy(banners.sortOrder),
+          db
+            .select()
+            .from(tasks)
+            .where(eq(tasks.status, 'active'))
+            .orderBy(desc(tasks.isFeatured), desc(tasks.createdAt))
+            .limit(40),
+          getPlatformSettings(),
+          getSocialCategories(),
+          db
+            .select({
+              id: users.id,
+              displayName: users.displayName,
+              avatarUrl: users.avatarUrl,
+              totalEarnings: users.totalEarnings,
+              honorScore: users.honorScore,
+              isPremium: users.isPremium,
+            })
+            .from(users)
+            .orderBy(desc(users.totalEarnings))
+            .limit(10),
+          db
+            .select({
+              totalUsers: sql<number>`count(*)::int`,
+              totalPaidOut: sql<number>`coalesce(sum(${users.totalEarnings}), 0)::float`,
+            })
+            .from(users),
+        ]);
 
       const [subCount] = await db
         .select({ count: sql<number>`count(*)::int` })
         .from(submissions)
         .where(eq(submissions.status, 'approved'));
 
+      const pendingEarnings = req.dbUser ? await getUserPendingEarnings(req.dbUser.id) : 0;
+
       res.json({
         officialLinks: links,
         banners: activeBanners,
         tasks: activeTasks,
         leaderboard: topEarners,
+        socialCategories: categories.filter((c) => c.isEnabled),
         settings: {
           minHonorScoreForWithdraw: settings.minHonorScoreForWithdraw,
           referralRewardAmount: settings.referralRewardAmount,
@@ -194,7 +235,8 @@ export function createUserRouter() {
           approvedSubmissions: subCount?.count || 0,
           totalPaidOut: Number((counts[0]?.totalPaidOut || 0).toFixed(2)),
         },
-        user: req.dbUser || null,
+        user: req.dbUser ? { ...req.dbUser, pendingEarnings } : null,
+        authConfig: getSupabasePublicConfig(),
       });
     } catch (error) {
       console.error('Bootstrap failed:', error);
@@ -202,7 +244,11 @@ export function createUserRouter() {
     }
   });
 
-  // Sync Firebase session & optional referral code
+  router.get('/auth/config', (_req, res) => {
+    res.json(getSupabasePublicConfig());
+  });
+
+  // Sync Supabase session & optional referral code
   router.post('/auth/session', requireAuth, async (req: AuthRequest, res) => {
     try {
       await ensureSeedData();
@@ -329,7 +375,7 @@ export function createUserRouter() {
   router.get('/me', requireAuth, async (req: AuthRequest, res) => {
     try {
       const uid = req.dbUser!.id;
-      const [userNotifications, userScoreHistory] = await Promise.all([
+      const [userNotifications, userScoreHistory, pendingEarnings] = await Promise.all([
         db
           .select()
           .from(notifications)
@@ -342,9 +388,10 @@ export function createUserRouter() {
           .where(eq(scoreHistory.userId, uid))
           .orderBy(desc(scoreHistory.createdAt))
           .limit(20),
+        getUserPendingEarnings(uid),
       ]);
       res.json({
-        user: req.dbUser,
+        user: { ...req.dbUser, pendingEarnings },
         notifications: userNotifications,
         scoreHistory: userScoreHistory,
       });
@@ -850,6 +897,8 @@ export function createUserRouter() {
         description,
         instructions,
         platform,
+        taskType,
+        targetHandle,
         category,
         rewardPerUser,
         totalSlots,
@@ -866,6 +915,8 @@ export function createUserRouter() {
         description?: string;
         instructions?: string;
         platform?: string;
+        taskType?: string;
+        targetHandle?: string;
         category?: string;
         rewardPerUser?: number;
         totalSlots?: number;
@@ -879,14 +930,17 @@ export function createUserRouter() {
         publish?: boolean;
       };
 
-      const cleanTitle = (title || '').trim();
-      const cleanDesc = (description || '').trim();
+      const cleanPlatform = (platform || 'TikTok').trim();
+      const cleanTaskType = (taskType || 'Follow').trim().slice(0, 60);
       const cleanTarget = (targetUrl || '').trim();
+      const cleanHandle = deriveTargetHandle(targetHandle, cleanTarget);
+      const cleanTitle = (title || `${cleanPlatform} ${cleanTaskType} — ${cleanHandle}`).trim();
+      const cleanDesc = (description || instructions || '').trim();
       const reward = Number(rewardPerUser);
       const slots = Math.floor(Number(totalSlots));
 
       if (cleanTitle.length < 4 || cleanDesc.length < 10) {
-        res.status(400).json({ error: 'Provide a valid job title and description.' });
+        res.status(400).json({ error: 'Provide a valid task title and instructions (min 10 chars).' });
         return;
       }
       if (!isSafeHttpUrl(cleanTarget)) {
@@ -894,14 +948,16 @@ export function createUserRouter() {
         return;
       }
       if (!Number.isFinite(reward) || reward < 0.05) {
-        res.status(400).json({ error: 'Minimum reward per user is $0.05.' });
+        res.status(400).json({ error: 'Minimum reward per worker is $0.05 USD.' });
         return;
       }
       if (!Number.isInteger(slots) || slots < 1 || slots > 10000) {
-        res.status(400).json({ error: 'Total slots must be between 1 and 10,000.' });
+        res.status(400).json({ error: 'Total workers must be between 1 and 10,000.' });
         return;
       }
 
+      const settings = await getPlatformSettings();
+      const publishStatus = settings.requireAdminApprovalForJobs ? 'pending_approval' : 'active';
       const totalBudget = Number((reward * slots).toFixed(4));
 
       const created = await db.transaction(async (tx) => {
@@ -911,7 +967,7 @@ export function createUserRouter() {
         if (publish) {
           if (Number(u.walletBalance) < totalBudget) {
             throw new Error(
-              `INSUFFICIENT_BALANCE: Need $${totalBudget.toFixed(2)} to publish, but wallet balance is $${Number(u.walletBalance).toFixed(2)}.`,
+              `INSUFFICIENT_BALANCE: Need $${totalBudget.toFixed(2)} USD to publish, but wallet balance is $${Number(u.walletBalance).toFixed(2)} USD.`,
             );
           }
 
@@ -932,8 +988,10 @@ export function createUserRouter() {
               title: cleanTitle.slice(0, 140),
               description: cleanDesc.slice(0, 2000),
               instructions: (instructions || cleanDesc).slice(0, 2000),
-              platform: platform || 'Micro Tasks',
-              category: category || 'User Campaign',
+              platform: cleanPlatform,
+              taskType: cleanTaskType,
+              targetHandle: cleanHandle,
+              category: category || 'Social Growth',
               reward,
               estimatedTime: '2 min',
               difficulty: reward >= 1 ? 'Medium' : 'Easy',
@@ -944,7 +1002,7 @@ export function createUserRouter() {
               totalSlots: slots,
               remainingSlots: slots,
               participantCount: 0,
-              status: 'active',
+              status: publishStatus,
               country: country || 'Global',
               language: language || 'English',
               deadline: deadline || '',
@@ -965,7 +1023,7 @@ export function createUserRouter() {
             balanceAfter: balAfter,
             referenceType: 'job',
             referenceId: String(job.id),
-            description: `Escrow budget reserved for "${job.title}" (${slots} slots)`,
+            description: `USD escrow reserved for "${job.title}" (${slots} workers)`,
           });
 
           return job;
@@ -976,8 +1034,10 @@ export function createUserRouter() {
               title: cleanTitle.slice(0, 140),
               description: cleanDesc.slice(0, 2000),
               instructions: (instructions || cleanDesc).slice(0, 2000),
-              platform: platform || 'Micro Tasks',
-              category: category || 'User Campaign',
+              platform: cleanPlatform,
+              taskType: cleanTaskType,
+              targetHandle: cleanHandle,
+              category: category || 'Social Growth',
               reward,
               estimatedTime: '2 min',
               difficulty: reward >= 1 ? 'Medium' : 'Easy',
@@ -1133,7 +1193,11 @@ export function createUserRouter() {
         }
 
         if (action === 'cancel') {
-          if (job.status === 'cancelled' || job.status === 'completed') {
+          if (
+            job.status === 'cancelled' ||
+            job.status === 'completed' ||
+            job.status === 'rejected'
+          ) {
             throw new Error('INVALID_STATE');
           }
           const refund = Number(job.budgetRemaining);
@@ -1219,7 +1283,7 @@ export function createUserRouter() {
   router.get('/wallet', requireAuth, async (req: AuthRequest, res) => {
     try {
       const uid = req.dbUser!.id;
-      const [txRows, depRows, wdRows, settings] = await Promise.all([
+      const [txRows, depRows, wdRows, settings, pendingEarnings] = await Promise.all([
         db
           .select()
           .from(transactions)
@@ -1239,9 +1303,11 @@ export function createUserRouter() {
           .orderBy(desc(withdrawals.createdAt))
           .limit(30),
         getPlatformSettings(),
+        getUserPendingEarnings(uid),
       ]);
       res.json({
-        user: req.dbUser,
+        user: { ...req.dbUser, pendingEarnings },
+        pendingEarnings,
         transactions: txRows,
         deposits: depRows,
         withdrawals: wdRows,

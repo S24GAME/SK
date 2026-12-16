@@ -17,10 +17,27 @@ export const DEFAULT_SETTINGS = {
   referralRewardAmount: 1.5,
   dailyBonusAmount: 0.35,
   requireOfficialChannelForReferral: false,
+  requireAdminApprovalForJobs: false,
   continueDelaySeconds: 5,
   platformName: 'SL Global Tasks',
   maintenanceMode: false,
 };
+
+export interface SocialCategoryConfig {
+  id: string;
+  name: string;
+  description: string;
+  isEnabled: boolean;
+}
+
+export const DEFAULT_SOCIAL_CATEGORIES: SocialCategoryConfig[] = [
+  { id: 'social_growth', name: 'Social Growth', description: 'Follows, Subscriptions & Page Likes', isEnabled: true },
+  { id: 'video_engagement', name: 'Video Engagement', description: 'Watch Video, Reel Likes & Story Views', isEnabled: true },
+  { id: 'community', name: 'Community', description: 'Telegram Channels, Groups, Bots & Discord', isEnabled: true },
+  { id: 'content_virality', name: 'Content & Virality', description: 'Likes, Comments, Shares, Favorites & Reposts', isEnabled: true },
+  { id: 'professional', name: 'Professional', description: 'LinkedIn Connects, Follows & Endorsements', isEnabled: true },
+  { id: 'qa_research', name: 'QA, Surveys & Apps', description: 'Website Audits, Surveys, Reviews & App Installs', isEnabled: true },
+];
 
 export async function getPlatformSettings(): Promise<typeof DEFAULT_SETTINGS> {
   const rows = await db
@@ -35,10 +52,31 @@ export async function getPlatformSettings(): Promise<typeof DEFAULT_SETTINGS> {
   };
 }
 
+export async function getSocialCategories(): Promise<SocialCategoryConfig[]> {
+  const rows = await db
+    .select()
+    .from(appSettings)
+    .where(eq(appSettings.key, 'social_categories'))
+    .limit(1);
+  if (rows.length === 0) return DEFAULT_SOCIAL_CATEGORIES;
+  const raw = rows[0].valueJson as { categories?: SocialCategoryConfig[] };
+  return Array.isArray(raw?.categories) && raw.categories.length > 0
+    ? raw.categories
+    : DEFAULT_SOCIAL_CATEGORIES;
+}
+
 export async function ensureSeedData(): Promise<void> {
   if (seedPromise) return seedPromise;
   seedPromise = (async () => {
     try {
+      await db
+        .insert(appSettings)
+        .values({
+          key: 'social_categories',
+          valueJson: { categories: DEFAULT_SOCIAL_CATEGORIES },
+        })
+        .onConflictDoNothing();
+
       const existingSentinel = await db
         .select()
         .from(appSettings)
@@ -303,8 +341,10 @@ export async function ensureSeedData(): Promise<void> {
             description: 'Join our verified Telegram channel and stay active for campaign drops.',
             instructions: '1. Open the Telegram link.\n2. Tap Join Channel.\n3. Take a screenshot showing you joined and your Telegram profile handle.',
             platform: 'Telegram',
+            taskType: 'Join Channel',
+            targetHandle: '@SLGlobalTasksChannel',
             category: 'Community',
-            reward: 0.45,
+            reward: 0.1,
             estimatedTime: '1 min',
             difficulty: 'Easy',
             targetUrl: 'https://t.me/SLGlobalTasksChannel',
@@ -321,8 +361,10 @@ export async function ensureSeedData(): Promise<void> {
             description: 'Watch at least 90 seconds of our product walkthrough and subscribe with bell enabled.',
             instructions: 'Open YouTube, watch 90s+, click Subscribe, and upload a screenshot showing the Subscribed button and timestamp.',
             platform: 'YouTube',
+            taskType: 'Subscribe',
+            targetHandle: '@slglobaltasks',
             category: 'Video Engagement',
-            reward: 0.85,
+            reward: 0.5,
             estimatedTime: '3 min',
             difficulty: 'Easy',
             targetUrl: 'https://youtube.com/@slglobaltasks',
@@ -335,15 +377,17 @@ export async function ensureSeedData(): Promise<void> {
             status: 'active',
           },
           {
-            title: 'Follow & Engage on TikTok Creator Launch',
-            description: 'Follow the verified creator profile, like the pinned reel, and save it.',
-            instructions: 'Submit a clear screenshot showing Following + Liked heart icon.',
+            title: 'Follow TikTok Creator Account',
+            description: 'Follow the verified TikTok creator profile and favorite the pinned clip.',
+            instructions: 'Submit a clear screenshot showing Following status on @sl_creator_hub.',
             platform: 'TikTok',
+            taskType: 'Follow',
+            targetHandle: '@sl_creator_hub',
             category: 'Social Growth',
-            reward: 0.55,
-            estimatedTime: '2 min',
+            reward: 0.1,
+            estimatedTime: '1 min',
             difficulty: 'Easy',
-            targetUrl: 'https://www.tiktok.com',
+            targetUrl: 'https://www.tiktok.com/@sl_creator_hub',
             proofType: 'screenshot',
             isAiVerified: true,
             isFeatured: true,
@@ -357,11 +401,13 @@ export async function ensureSeedData(): Promise<void> {
             description: 'Follow the official X account, repost the pinned announcement, and share your post URL.',
             instructions: 'Paste your public X reply/repost URL and upload confirmation screenshot.',
             platform: 'X',
-            category: 'Social Growth',
-            reward: 0.9,
+            taskType: 'Repost',
+            targetHandle: '@slglobaltasks',
+            category: 'Content & Virality',
+            reward: 0.25,
             estimatedTime: '2 min',
             difficulty: 'Medium',
-            targetUrl: 'https://x.com',
+            targetUrl: 'https://x.com/slglobaltasks',
             proofType: 'url',
             isAiVerified: true,
             isFeatured: true,
@@ -371,15 +417,17 @@ export async function ensureSeedData(): Promise<void> {
             status: 'active',
           },
           {
-            title: 'Instagram Reel Share & Comment Verification',
-            description: 'Follow on Instagram, like the latest carousel, and leave an authentic 5+ word comment.',
+            title: 'Instagram Reel Like & Comment Verification',
+            description: 'Follow on Instagram, like the latest reel, and leave an authentic 5+ word comment.',
             instructions: 'Upload screenshot showing your visible comment.',
             platform: 'Instagram',
-            category: 'Social Growth',
-            reward: 0.65,
+            taskType: 'Reel Like',
+            targetHandle: '@slglobal.official',
+            category: 'Video Engagement',
+            reward: 0.25,
             estimatedTime: '2 min',
             difficulty: 'Easy',
-            targetUrl: 'https://instagram.com',
+            targetUrl: 'https://instagram.com/slglobal.official',
             proofType: 'image',
             isAiVerified: true,
             isFeatured: false,
@@ -393,11 +441,13 @@ export async function ensureSeedData(): Promise<void> {
             description: 'Like the official Facebook page and share the pinned milestone update.',
             instructions: 'Upload screenshot of your Like & Share confirmation.',
             platform: 'Facebook',
+            taskType: 'Like Page',
+            targetHandle: '@slglobaltasks',
             category: 'Social Growth',
-            reward: 0.5,
+            reward: 0.1,
             estimatedTime: '2 min',
             difficulty: 'Easy',
-            targetUrl: 'https://facebook.com',
+            targetUrl: 'https://facebook.com/slglobaltasks',
             proofType: 'screenshot',
             isAiVerified: true,
             isFeatured: false,

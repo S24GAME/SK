@@ -12,6 +12,7 @@ export interface UserProfile {
   suspendReason: string;
   walletBalance: number;
   reservedBalance: number;
+  pendingEarnings?: number;
   todayEarnings: number;
   totalEarnings: number;
   honorScore: number;
@@ -40,6 +41,8 @@ export interface TaskItem {
   description: string;
   instructions: string;
   platform: string;
+  taskType: string;
+  targetHandle: string;
   category: string;
   reward: number;
   estimatedTime: string;
@@ -215,15 +218,30 @@ export interface BootstrapPayload {
     totalPaidOut: number;
   };
   user: UserProfile | null;
+  socialCategories?: SocialCategoryItem[];
+  authConfig?: {
+    supabaseUrl: string;
+    supabaseAnonKey: string;
+    configured: boolean;
+  };
 }
 
+export interface SocialCategoryItem {
+  id: string;
+  name: string;
+  description: string;
+  isEnabled: boolean;
+}
+
+export const USD_REWARD_PRESETS = [0.05, 0.1, 0.25, 0.5, 1.0, 2.0] as const;
+
 export const SUPPORTED_PLATFORMS = [
-  'Telegram',
-  'YouTube',
   'TikTok',
+  'YouTube',
   'Facebook',
   'Instagram',
   'X',
+  'Telegram',
   'WhatsApp',
   'Discord',
   'Reddit',
@@ -235,6 +253,44 @@ export const SUPPORTED_PLATFORMS = [
   'App Install',
   'Micro Tasks',
 ] as const;
+
+export const SOCIAL_TASK_TYPES_BY_PLATFORM: Record<string, string[]> = {
+  TikTok: ['Follow', 'Like', 'Comment', 'Share', 'Favorite', 'Watch Video'],
+  YouTube: ['Subscribe', 'Like', 'Comment', 'Watch Video', 'Share'],
+  Facebook: ['Like Page', 'Follow Page', 'Like Post', 'Comment', 'Share'],
+  Instagram: ['Follow', 'Like', 'Comment', 'Reel Like', 'Story View'],
+  Telegram: ['Join Channel', 'Join Group', 'Start Bot', 'View Post'],
+  X: ['Follow', 'Like', 'Repost', 'Comment', 'Bookmark'],
+  WhatsApp: ['Join Channel', 'Join Group', 'Follow Updates', 'Share'],
+  Discord: ['Join Server', 'Verify Role', 'React', 'Comment'],
+  Reddit: ['Upvote', 'Comment', 'Join Subreddit', 'Share'],
+  LinkedIn: ['Follow', 'Connect', 'Like Post', 'Comment', 'Share'],
+  Snapchat: ['Subscribe', 'Follow', 'View Story', 'Share'],
+  Website: ['Visit Page', 'Sign Up', 'UX Audit', 'Comment'],
+  Survey: ['Complete Survey', 'Feedback Form', 'Poll'],
+  Review: ['Write Review', 'Rate App', 'Product Feedback'],
+  'App Install': ['Install & Open', 'Install & Register', 'Rate App'],
+  'Micro Tasks': ['Data Tagging', 'Content Check', 'Verification', 'Custom Task'],
+};
+
+export function extractTargetHandle(targetHandle: string | undefined, targetUrl: string | undefined): string {
+  const cleanHandle = (targetHandle || '').trim();
+  if (cleanHandle) return cleanHandle;
+  if (!targetUrl) return '@official';
+  try {
+    const parsed = new URL(targetUrl);
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    const last = segments[segments.length - 1] || parsed.hostname.replace(/^www\./, '');
+    if (last.startsWith('@')) return last;
+    if (/^(t\.me|telegram\.me)$/i.test(parsed.hostname) && segments[0]) {
+      return `@${segments[0].replace(/^@/, '')}`;
+    }
+    if (segments[0]?.startsWith('@')) return segments[0];
+    return `@${last.replace(/^@/, '')}`;
+  } catch {
+    return '@official';
+  }
+}
 
 export function safeHref(url: string | undefined | null): string {
   if (!url) return '#';

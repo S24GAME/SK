@@ -1,17 +1,14 @@
+import 'dotenv/config';
 import fs from 'fs';
 import path from 'path';
-import dotenv from 'dotenv';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
-import { createServer as createViteServer } from 'vite';
 import { createAdminRouter } from './src/routes/adminRoutes.ts';
 import { createUserRouter, UPLOADS_DIR } from './src/routes/userRoutes.ts';
 
-dotenv.config();
-
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env['PORT']) || 3000;
 
   app.set('trust proxy', 1);
 
@@ -33,10 +30,13 @@ async function startServer() {
         if (process.env['APP_URL']) {
           allowedHosts.add(new URL(process.env['APP_URL']).host);
         }
+        if (process.env['RENDER_EXTERNAL_URL']) {
+          allowedHosts.add(new URL(process.env['RENDER_EXTERNAL_URL']).host);
+        }
         if (allowedHosts.has(originHost)) {
           res.setHeader('Access-Control-Allow-Origin', origin);
           res.setHeader('Vary', 'Origin');
-          res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+          res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
           res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
         }
       } catch {
@@ -82,8 +82,12 @@ async function startServer() {
 
   app.use('/api', createUserRouter());
   app.use('/api/admin', createAdminRouter());
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
 
   if (process.env['NODE_ENV'] !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -97,9 +101,17 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`SL Global Tasks server running on http://0.0.0.0:${PORT}`);
   });
+
+  const shutdown = () => {
+    server.close(() => {
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 startServer().catch((err) => {

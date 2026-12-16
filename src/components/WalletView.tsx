@@ -9,7 +9,7 @@ import {
   ShieldAlert,
   Upload,
 } from 'lucide-react';
-import { authFetch } from '../lib/firebase';
+import { authFetch } from '../lib/supabase';
 import {
   safeHref,
   type DepositItem,
@@ -31,6 +31,7 @@ export function WalletView({ user, onRequireAuth, onRefresh }: WalletViewProps) 
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
   const [deposits, setDeposits] = useState<DepositItem[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalItem[]>([]);
+  const [pendingEarnings, setPendingEarnings] = useState<number>(user?.pendingEarnings ?? 0);
   const [minHonorWithdraw, setMinHonorWithdraw] = useState(60);
 
   const [selectedDepMethodId, setSelectedDepMethodId] = useState<number>(0);
@@ -67,6 +68,9 @@ export function WalletView({ user, onRequireAuth, onRefresh }: WalletViewProps) 
         if (Array.isArray(wData.transactions)) setTransactions(wData.transactions);
         if (Array.isArray(wData.deposits)) setDeposits(wData.deposits);
         if (Array.isArray(wData.withdrawals)) setWithdrawals(wData.withdrawals);
+        if (typeof wData.pendingEarnings === 'number') {
+          setPendingEarnings(wData.pendingEarnings);
+        }
         if (typeof wData.minHonorScoreForWithdraw === 'number') {
           setMinHonorWithdraw(wData.minHonorScoreForWithdraw);
         }
@@ -232,25 +236,28 @@ export function WalletView({ user, onRequireAuth, onRefresh }: WalletViewProps) 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="glass-panel rounded-2xl p-4">
-          <p className="text-xs text-emerald-300/75">Available Balance</p>
+          <p className="text-xs text-emerald-300/75">Available Balance (USD)</p>
           <p className="font-mono-num text-2xl font-bold text-[#F3D37A] mt-1">
             ${Number(user.walletBalance).toFixed(2)}
           </p>
         </div>
         <div className="glass-panel rounded-2xl p-4">
-          <p className="text-xs text-emerald-300/75">Today&apos;s Earnings</p>
-          <p className="font-mono-num text-2xl font-bold text-emerald-300 mt-1">
-            +${Number(user.todayEarnings).toFixed(2)}
+          <p className="text-xs text-emerald-300/75">Pending Earnings (USD)</p>
+          <p className="font-mono-num text-2xl font-bold text-amber-200 mt-1">
+            ${Number(pendingEarnings).toFixed(2)}
+          </p>
+          <p className="text-[11px] text-emerald-300/60 mt-0.5">
+            Today: +${Number(user.todayEarnings).toFixed(2)}
           </p>
         </div>
         <div className="glass-panel rounded-2xl p-4">
-          <p className="text-xs text-emerald-300/75">Total Earnings</p>
-          <p className="font-mono-num text-2xl font-bold text-white mt-1">
+          <p className="text-xs text-emerald-300/75">Total Earnings (USD)</p>
+          <p className="font-mono-num text-2xl font-bold text-emerald-300 mt-1">
             ${Number(user.totalEarnings).toFixed(2)}
           </p>
         </div>
         <div className="glass-panel rounded-2xl p-4">
-          <p className="text-xs text-emerald-300/75">Campaign Escrow</p>
+          <p className="text-xs text-emerald-300/75">Campaign Escrow (USD)</p>
           <p className="font-mono-num text-2xl font-bold text-emerald-100 mt-1">
             ${Number(user.reservedBalance).toFixed(2)}
           </p>

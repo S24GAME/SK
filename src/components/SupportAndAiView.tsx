@@ -9,7 +9,7 @@ import {
   Send,
   Upload,
 } from 'lucide-react';
-import { authFetch } from '../lib/firebase';
+import { authFetch } from '../lib/supabase';
 import {
   safeHref,
   type SupportTicket,
