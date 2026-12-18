@@ -31,3 +31,11 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
+      - key: TELEGRAM_BOT_USERNAME
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        generateValue: true
+      - key: TELEGRAM_SESSION_SECRET
+        generateValue: true
+      - key: APP_URL
+        value: https://sk-93u6.onrender.com

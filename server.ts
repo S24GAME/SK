@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
+import { handleTelegramUpdate, setupTelegramBot, webhookSecret } from './src/lib/telegramBot.ts';
 import { createAdminRouter } from './src/routes/adminRoutes.ts';
 import { createUserRouter, UPLOADS_DIR } from './src/routes/userRoutes.ts';
 
@@ -80,6 +81,17 @@ async function startServer() {
     res.sendFile(resolved);
   });
 
+  // Telegram Bot webhook (secret header verified when configured)
+  app.post('/telegram/webhook', (req, res) => {
+    const secret = webhookSecret();
+    if (secret && req.headers['x-telegram-bot-api-secret-token'] !== secret) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    res.status(200).json({ ok: true });
+    handleTelegramUpdate(req.body).catch((e) => console.error('Telegram update error:', e));
+  });
+
   app.use('/api', createUserRouter());
   app.use('/api/admin', createAdminRouter());
   app.use('/api', (_req, res) => {
@@ -103,6 +115,7 @@ async function startServer() {
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`SL Global Tasks server running on http://0.0.0.0:${PORT}`);
+    setupTelegramBot().catch((e) => console.error('Telegram setup error:', e));
   });
 
   const shutdown = () => {
