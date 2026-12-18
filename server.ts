@@ -4,6 +4,7 @@ import path from 'path';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import { handleTelegramUpdate, setupTelegramBot, webhookSecret } from './src/lib/telegramBot.ts';
+import { ensureTables } from './src/db/ensureTables.ts';
 import { createAdminRouter } from './src/routes/adminRoutes.ts';
 import { createUserRouter, UPLOADS_DIR } from './src/routes/userRoutes.ts';
 
@@ -111,6 +112,19 @@ async function startServer() {
     app.get('*', (_req, res) => {
       res.sendFile(path.resolve(distDir, 'index.html'));
     });
+  }
+
+  // Create tables on a fresh database (free Render has no preDeploy step).
+  // Never block startup forever if the database is unreachable.
+  try {
+    await Promise.race([
+      ensureTables(),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('ensureTables timed out after 25s')), 25000),
+      ),
+    ]);
+  } catch (e) {
+    console.error('ensureTables failed (server will still start):', e);
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {
