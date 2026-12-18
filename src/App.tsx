@@ -52,6 +52,7 @@ export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [authReady, setAuthReady] = useState(false);
+  const [bootstrapError, setBootstrapError] = useState('');
 
   const [selectedTask, setSelectedTask] = useState<TaskItem | null>(null);
   const [showNotifications, setShowNotifications] = useState(false);
@@ -73,6 +74,11 @@ export default function App() {
         ? await authFetch('/api/bootstrap')
         : await fetch('/api/bootstrap');
       const data = (await res.json()) as BootstrapPayload;
+      if (!res.ok || !Array.isArray(data.tasks) || !data.settings) {
+        setBootstrapError('App data load হচ্ছে না। Database setup (DATABASE_URL) check করে আবার try করো।');
+        return;
+      }
+      setBootstrapError('');
       if (data.authConfig?.configured) {
         initSupabaseClient(data.authConfig.supabaseUrl, data.authConfig.supabaseAnonKey);
         setSupabaseReady(true);
@@ -83,6 +89,7 @@ export default function App() {
       }
     } catch (err) {
       console.error('Bootstrap load error:', err);
+      setBootstrapError('Network problem — connection check করে আবার try করো।');
     }
   }, []);
 
@@ -370,7 +377,13 @@ export default function App() {
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
         {!bootstrap ? (
           <div className="glass-panel rounded-2xl p-10 text-center text-sm text-emerald-200/80">
-            Loading SL Global Tasks...
+            {bootstrapError ? (
+              <>
+                <p className="text-base font-semibold text-[#F3D37A]">SL Global Tasks</p>
+                <p className="mt-2">{bootstrapError}</p>
+                <button type="button" onClick={() => { setBootstrapError(''); loadBootstrap(); }} className="mt-4 px-5 py-2.5 rounded-xl gold-gradient-btn text-xs font-semibold">আবার Try করো</button>
+              </>
+            ) : 'Loading SL Global Tasks...'}
           </div>
         ) : activeTab === 'home' ? (
           <HomeView
