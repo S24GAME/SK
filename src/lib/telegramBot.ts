@@ -1,4 +1,5 @@
 // SL Global Tasks — Telegram Bot (webhook mode, zero extra dependencies)
+// Bot chat only opens the Mini App; all work happens inside the Mini App.
 // Env: TELEGRAM_BOT_TOKEN (required), TELEGRAM_BOT_USERNAME,
 //      TELEGRAM_WEBHOOK_SECRET, APP_URL / RENDER_EXTERNAL_URL (Mini App URL)
 import crypto from 'crypto';
@@ -38,63 +39,28 @@ function openAppKeyboard(startParam?: string) {
   };
 }
 
-async function send(chatId: number, text: string, startParam?: string) {
-  await api('sendMessage', {
-    chat_id: chatId,
-    text,
-    parse_mode: 'HTML',
-    reply_markup: openAppKeyboard(startParam),
-  });
-}
-
 const WELCOME =
-  '👋 <b>Welcome to SL Global Tasks!</b>\n\n' +
-  '✅ Complete micro-tasks & earn\n' +
-  '💼 Post jobs / campaigns\n' +
-  '👥 Refer friends & earn bonus\n' +
-  '💰 Withdraw via multiple payment methods\n\n' +
-  'Tap the button below to open the app 👇';
+  '👋 <b>Welcome to SL Global Tasks!</b>\n\nTap the button below to open the app 👇';
 
 export async function handleTelegramUpdate(update: any): Promise<void> {
   const msg = update?.message || update?.edited_message;
   const chatId: number | undefined = msg?.chat?.id;
   const text: string = msg?.text || '';
   if (!chatId || !text) return;
+
+  // Only /start matters; any other message gets the same Mini App button.
+  // A referral deep link (t.me/<bot>?start=<code>) is passed silently
+  // into the Mini App via tgWebAppStartParam.
   const [rawCmd, ...args] = text.trim().split(/\s+/);
   const cmd = rawCmd.split('@')[0].toLowerCase();
-  const arg = args.join(' ').trim();
+  const startParam = cmd === '/start' ? args.join(' ').trim() || undefined : undefined;
 
-  switch (cmd) {
-    case '/start': {
-      // Deep link: t.me/<bot>?start=<referralCode> → passed to Mini App
-      await send(chatId, WELCOME, arg || undefined);
-      break;
-    }
-    case '/tasks':
-      await send(chatId, '📋 Open the app and go to the <b>Tasks</b> tab to see available tasks.');
-      break;
-    case '/wallet':
-      await send(chatId, '💰 Open the app and go to the <b>Wallet</b> tab for balance & withdrawals.');
-      break;
-    case '/referral': {
-      const me = botUsername();
-      await send(
-        chatId,
-        '👥 Open the app → <b>Referrals</b> tab to copy your personal referral link' +
-          (me ? ` (format: https://t.me/${me}?start=YOUR_CODE).` : '.')
-      );
-      break;
-    }
-    case '/help':
-      await send(
-        chatId,
-        '🤖 <b>Commands</b>\n/start — Open the app\n/tasks — Available tasks\n/wallet — Balance & withdraw\n/referral — Referral link\n/help — This help'
-      );
-      break;
-    default:
-      if (text.startsWith('/')) await send(chatId, 'Unknown command. Try /help');
-      else await send(chatId, WELCOME);
-  }
+  await api('sendMessage', {
+    chat_id: chatId,
+    text: WELCOME,
+    parse_mode: 'HTML',
+    reply_markup: openAppKeyboard(startParam),
+  });
 }
 
 /** Call once on server startup: registers webhook, menu button and commands. */
@@ -119,13 +85,7 @@ export async function setupTelegramBot(): Promise<void> {
     menu_button: { type: 'web_app', text: 'Open App', web_app: { url } },
   });
   await api('setMyCommands', {
-    commands: [
-      { command: 'start', description: 'Open SL Global Tasks' },
-      { command: 'tasks', description: 'Available tasks' },
-      { command: 'wallet', description: 'Balance & withdraw' },
-      { command: 'referral', description: 'Your referral link' },
-      { command: 'help', description: 'Help' },
-    ],
+    commands: [{ command: 'start', description: 'Open SL Global Tasks' }],
   });
   const me: any = await api('getMe', {});
   if (me?.result?.username) console.log(`Telegram bot ready: @${me.result.username}`);
