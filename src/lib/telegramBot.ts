@@ -6,7 +6,8 @@ import crypto from 'crypto';
 
 const token = () => process.env['TELEGRAM_BOT_TOKEN'] || '';
 export const botUsername = () =>
-  (process.env['TELEGRAM_BOT_USERNAME'] || '').replace(/^@/, '');
+  (process.env['TELEGRAM_BOT_USERNAME'] || '').trim().replace(/^@/, '') ||
+  'SLGlobalTask2026Bot';
 export const miniAppUrl = () =>
   process.env['APP_URL'] || process.env['RENDER_EXTERNAL_URL'] || '';
 export const webhookSecret = () =>

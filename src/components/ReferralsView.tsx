@@ -29,6 +29,7 @@ export function ReferralsView({ user, onRequireAuth }: ReferralsViewProps) {
   const [requireChannel, setRequireChannel] = useState(false);
   const [copied, setCopied] = useState(false);
   const [channelStatus, setChannelStatus] = useState('');
+  const [botUsername, setBotUsername] = useState('SLGlobalTask2026Bot');
 
   useEffect(() => {
     if (!user) return;
@@ -39,6 +40,9 @@ export function ReferralsView({ user, onRequireAuth }: ReferralsViewProps) {
         if (typeof data.referralRewardAmount === 'number') setRewardAmount(data.referralRewardAmount);
         if (typeof data.requireOfficialChannelForReferral === 'boolean') {
           setRequireChannel(data.requireOfficialChannelForReferral);
+        }
+        if (typeof data.telegramBotUsername === 'string' && data.telegramBotUsername) {
+          setBotUsername(data.telegramBotUsername.replace(/^@/, ''));
         }
       })
       .catch(() => {});
@@ -62,7 +66,9 @@ export function ReferralsView({ user, onRequireAuth }: ReferralsViewProps) {
     );
   }
 
-  const shareUrl = `${window.location.origin}/?ref=${encodeURIComponent(user.referralCode)}`;
+  // Referral links must open the Telegram bot (which passes the code into
+  // the Mini App), not the direct Render URL.
+  const shareUrl = `https://t.me/${botUsername}?start=${encodeURIComponent(user.referralCode)}`;
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(shareUrl);

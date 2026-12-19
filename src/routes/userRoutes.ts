@@ -31,8 +31,10 @@ import {
 } from '../lib/gemini.ts';
 import { adjustUserScore, creditApprovedSubmission } from '../lib/wallet.ts';
 import { getSupabasePublicConfig } from '../lib/supabase-admin.ts';
+import { botUsername } from '../lib/telegramBot.ts';
 import {
   generateReferralCode,
+  isBootstrapTelegramAdmin,
   optionalAuth,
   requireActiveUser,
   requireAuth,
@@ -236,6 +238,7 @@ export function createUserRouter() {
           totalPaidOut: Number((counts[0]?.totalPaidOut || 0).toFixed(2)),
         },
         user: req.dbUser ? { ...req.dbUser, pendingEarnings } : null,
+        telegramBotUsername: botUsername(),
         authConfig: getSupabasePublicConfig(),
       });
     } catch (error) {
@@ -314,9 +317,7 @@ export function createUserRouter() {
         [verified.user.first_name, verified.user.last_name].filter(Boolean).join(' ') ||
         verified.user.username ||
         `TG User ${tgId}`;
-      const isBootstrapAdmin =
-        Boolean(process.env['SUPER_ADMIN_TELEGRAM_ID']) &&
-        process.env['SUPER_ADMIN_TELEGRAM_ID'] === tgId;
+      const isBootstrapAdmin = isBootstrapTelegramAdmin(tgId);
 
       const existing = await db
         .select()
@@ -350,7 +351,11 @@ export function createUserRouter() {
             displayName,
             telegramUsername: verified.user.username || userRecord.telegramUsername,
             avatarUrl: verified.user.photo_url || userRecord.avatarUrl,
-            isPremium: Boolean(verified.user.is_premium) || userRecord.isPremium,
+            // Promote on every login, not only at account creation: the
+            // owner account may predate SUPER_ADMIN_TELEGRAM_ID being set.
+            ...(isBootstrapAdmin ? { role: 'Super Admin' } : {}),
+            isPremium:
+              Boolean(verified.user.is_premium) || userRecord.isPremium || isBootstrapAdmin,
             updatedAt: new Date(),
           })
           .where(eq(users.id, userRecord.id))
@@ -1493,6 +1498,8 @@ export function createUserRouter() {
 
       res.json({
         referralCode: req.dbUser!.referralCode,
+        telegramBotUsername: botUsername(),
+        referralLink: `https://t.me/${botUsername()}?start=${encodeURIComponent(req.dbUser!.referralCode)}`,
         referralRewardAmount: settings.referralRewardAmount,
         requireOfficialChannelForReferral: settings.requireOfficialChannelForReferral,
         referrals: rows,

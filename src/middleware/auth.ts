@@ -16,6 +16,51 @@ const BOOTSTRAP_SUPER_ADMINS = new Set(
   ].filter(Boolean),
 );
 
+// Owner Telegram IDs that always get Super Admin. Read fresh on every call so
+// a Render env change + redeploy takes effect, trim spaces, and accept a
+// comma-separated list under any of the common env names.
+export function isBootstrapTelegramAdmin(telegramId: string | number | null | undefined): boolean {
+  if (telegramId === null || telegramId === undefined) return false;
+  const id = String(telegramId).trim();
+  if (!id) return false;
+  const raw = [
+    process.env['SUPER_ADMIN_TELEGRAM_ID'],
+    process.env['SUPER_ADMIN_TELEGRAM_IDS'],
+    process.env['ADMIN_TELEGRAM_IDS'],
+  ]
+    .filter(Boolean)
+    .join(',');
+  return raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .includes(id);
+}
+
+// Promote an existing account to Super Admin when its Telegram ID is the
+// owner's. Needed because the account may have been created (as 'User')
+// before the env var was set.
+export async function promoteBootstrapTelegramAdmin<
+  T extends { id: number; uid?: string; role: string; telegramId?: string | null },
+>(row: T): Promise<T> {
+  // Only accounts created through verified Telegram initData auth (uid tg_<id>)
+  // qualify here; a telegramId linked by the unverified session-sync path
+  // must not be enough to claim admin.
+  if (
+    !isBootstrapTelegramAdmin(row.telegramId) ||
+    row.uid !== `tg_${String(row.telegramId).trim()}` ||
+    row.role === 'Super Admin'
+  ) {
+    return row;
+  }
+  const [updated] = await db
+    .update(users)
+    .set({ role: 'Super Admin', isPremium: true, updatedAt: new Date() })
+    .where(eq(users.id, row.id))
+    .returning();
+  return (updated as T) || row;
+}
+
 export interface AuthUserRecord {
   id: number;
   uid: string;
@@ -256,9 +301,10 @@ export async function requireAuth(
         res.status(401).json({ error: 'Unauthorized: Account not found' });
         return;
       }
-      req.dbUser = rows[0] as AuthUserRecord;
-      req.authUid = rows[0].uid;
-      req.authEmail = rows[0].email;
+      const promoted = await promoteBootstrapTelegramAdmin(rows[0]);
+      req.dbUser = promoted as AuthUserRecord;
+      req.authUid = promoted.uid;
+      req.authEmail = promoted.email;
       next();
       return;
     }
@@ -309,7 +355,9 @@ export async function optionalAuth(
           .from(users)
           .where(eq(users.uid, tgVerified.uid))
           .limit(1);
-        if (rows[0]) req.dbUser = rows[0] as AuthUserRecord;
+        if (rows[0]) {
+          req.dbUser = (await promoteBootstrapTelegramAdmin(rows[0])) as AuthUserRecord;
+        }
       }
     } else {
       const decoded = await verifySupabaseAccessToken(rawToken);
