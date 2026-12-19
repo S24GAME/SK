@@ -5,9 +5,18 @@
 import crypto from 'crypto';
 
 const token = () => process.env['TELEGRAM_BOT_TOKEN'] || '';
-export const botUsername = () =>
-  (process.env['TELEGRAM_BOT_USERNAME'] || '').trim().replace(/^@/, '') ||
-  'SLGlobalTask2026Bot';
+// Username learned from getMe at startup — always correct for the token in
+// use, so it wins over a possibly wrong/placeholder env value.
+let learnedUsername = '';
+const PLACEHOLDERS = new Set(['yourbot', 'your_bot', 'bot', 'username', 'telegram_bot_username']);
+export const botUsername = () => {
+  if (learnedUsername) return learnedUsername;
+  const env = (process.env['TELEGRAM_BOT_USERNAME'] || '').trim().replace(/^@/, '');
+  if (env && !PLACEHOLDERS.has(env.toLowerCase()) && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(env)) {
+    return env;
+  }
+  return 'SLGlobalTask2026Bot';
+};
 export const miniAppUrl = () =>
   process.env['APP_URL'] || process.env['RENDER_EXTERNAL_URL'] || '';
 export const webhookSecret = () =>
@@ -89,5 +98,8 @@ export async function setupTelegramBot(): Promise<void> {
     commands: [{ command: 'start', description: 'Open SL Global Tasks' }],
   });
   const me: any = await api('getMe', {});
-  if (me?.result?.username) console.log(`Telegram bot ready: @${me.result.username}`);
+  if (me?.result?.username) {
+    learnedUsername = String(me.result.username).replace(/^@/, '');
+    console.log(`Telegram bot ready: @${learnedUsername}`);
+  }
 }
