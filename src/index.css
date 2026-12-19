@@ -29,16 +29,12 @@
 }
 
 .glass-panel {
-  background: rgba(11, 31, 23, 0.78);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: rgba(11, 31, 23, 0.92);
   border: 1px solid rgba(212, 175, 55, 0.16);
 }
 
 .glass-card-subtle {
-  background: rgba(16, 42, 32, 0.56);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(16, 42, 32, 0.88);
   border: 1px solid rgba(16, 185, 129, 0.14);
 }
 

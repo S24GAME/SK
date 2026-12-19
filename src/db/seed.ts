@@ -1,4 +1,5 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import { botUsername } from '../lib/telegramBot.ts';
 import { db } from './index.ts';
 import {
   appSettings,
@@ -125,7 +126,7 @@ export async function ensureSeedData(): Promise<void> {
           {
             key: 'official_bot',
             label: 'Official Bot',
-            url: 'https://t.me/SLGlobalTasksBot',
+            url: `https://t.me/${botUsername()}`,
             category: 'official',
             icon: 'bot',
             isEnabled: true,
@@ -168,7 +169,10 @@ export async function ensureSeedData(): Promise<void> {
             sortOrder: 7,
           },
         ])
-        .onConflictDoNothing();
+        .onConflictDoUpdate({
+          target: officialLinks.key,
+          set: { url: sql`excluded.url`, label: sql`excluded.label` },
+        });
 
       // 3. Payment Methods (all 10 supported methods)
       await db
