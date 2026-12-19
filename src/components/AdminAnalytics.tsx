@@ -183,7 +183,7 @@ export function AdminAnalytics() {
             <span className="w-8 h-8 rounded-lg bg-red-600 flex items-center justify-center">
               <BarChart3 size={18} className="text-white" />
             </span>
-            <h2 className="text-xl font-bold">Channel analytics</h2>
+            <h2 className="text-xl font-bold">Telegram bot analytics</h2>
           </div>
           <p className="text-xs text-zinc-400 mt-1">
             SL Global Tasks · {PERIODS.find((p) => p.days === days)?.label}
