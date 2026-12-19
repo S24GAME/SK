@@ -150,6 +150,12 @@ export function createAdminRouter() {
         const dayKey = (d: Date) => d.toISOString().slice(0, 10);
         const pct = (cur: number, prev: number) =>
           prev > 0 ? Math.round(((cur - prev) / prev) * 1000) / 10 : cur > 0 ? 100 : 0;
+        // "Today" in Asia/Dhaka (UTC+6, no DST)
+        const dhakaNow = new Date(Date.now() + 6 * 3600 * 1000);
+        dhakaNow.setUTCHours(0, 0, 0, 0);
+        const todayStart = new Date(dhakaNow.getTime() - 6 * 3600 * 1000);
+        const yesterdayStart = new Date(todayStart.getTime() - 24 * 3600 * 1000);
+        const weekAgo = new Date(todayStart.getTime() - 7 * 24 * 3600 * 1000);
 
         const [
           userTotals,
@@ -168,6 +174,12 @@ export function createAdminRouter() {
           topUsers,
           topReferrers,
           platformBreakdown,
+          todayStats,
+          funnelStats,
+          peakHourRows,
+          topCategories,
+          retentionStats,
+          usersBeforeStart,
         ] = await Promise.all([
           db.select({
             totalUsers: sql<number>`count(*)::int`,
@@ -277,6 +289,54 @@ export function createAdminRouter() {
             .groupBy(tasks.platform)
             .orderBy(desc(sql`count(${submissions.id})`))
             .limit(6),
+          // Realtime today (Asia/Dhaka) vs yesterday
+          db.select({
+            newUsers: sql<number>`(select count(*) from users where created_at >= ${todayStart})::int`,
+            newUsersYesterday: sql<number>`(select count(*) from users where created_at >= ${yesterdayStart} and created_at < ${todayStart})::int`,
+            completions: sql<number>`(select count(*) from submissions where status = 'approved' and created_at >= ${todayStart})::int`,
+            completionsYesterday: sql<number>`(select count(*) from submissions where status = 'approved' and created_at >= ${yesterdayStart} and created_at < ${todayStart})::int`,
+            submissions: sql<number>`(select count(*) from submissions where created_at >= ${todayStart})::int`,
+            activeUsers: sql<number>`(select count(distinct user_id) from submissions where created_at >= ${todayStart})::int`,
+            activeUsersYesterday: sql<number>`(select count(distinct user_id) from submissions where created_at >= ${yesterdayStart} and created_at < ${todayStart})::int`,
+            revenue: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved' and created_at >= ${todayStart}), 0)::float`,
+            payouts: sql<number>`coalesce((select sum(net_amount) from withdrawals where status = 'approved' and created_at >= ${todayStart}), 0)::float`,
+            referrals: sql<number>`(select count(*) from referrals where created_at >= ${todayStart})::int`,
+            pendingReview: sql<number>`(select count(*) from submissions where status = 'needs_review')::int`,
+          }).from(users).limit(1),
+          // Conversion funnel: joined -> did a task -> withdrew (period joiners)
+          db.select({
+            joined: sql<number>`(select count(*) from users where created_at >= ${start})::int`,
+            didTask: sql<number>`(select count(distinct s.user_id) from submissions s join users u on u.id = s.user_id where s.status = 'approved' and u.created_at >= ${start})::int`,
+            withdrew: sql<number>`(select count(distinct w.user_id) from withdrawals w join users u on u.id = w.user_id where w.status = 'approved' and u.created_at >= ${start})::int`,
+            deposited: sql<number>`(select count(distinct d.user_id) from deposits d join users u on u.id = d.user_id where d.status = 'approved' and u.created_at >= ${start})::int`,
+          }).from(users).limit(1),
+          // Peak hours (Asia/Dhaka) for approved completions in period
+          db.select({
+            hour: sql<number>`extract(hour from (${submissions.createdAt} + interval '6 hours'))::int`,
+            value: sql<number>`count(*)::int`,
+          }).from(submissions)
+            .where(and(eq(submissions.status, 'approved'), gte(submissions.createdAt, start)))
+            .groupBy(sql`extract(hour from (${submissions.createdAt} + interval '6 hours'))`),
+          // Top categories by completions in period
+          db.select({
+            category: tasks.category,
+            completions: sql<number>`count(${submissions.id})::int`,
+          }).from(submissions)
+            .innerJoin(tasks, eq(submissions.taskId, tasks.id))
+            .where(and(eq(submissions.status, 'approved'), gte(submissions.createdAt, start)))
+            .groupBy(tasks.category)
+            .orderBy(desc(sql`count(${submissions.id})`))
+            .limit(6),
+          // Retention: users who joined 7+ days ago and were active in last 7 days
+          db.select({
+            cohort: sql<number>`(select count(*) from users where created_at < ${weekAgo})::int`,
+            returned: sql<number>`(select count(distinct s.user_id) from submissions s join users u on u.id = s.user_id where u.created_at < ${weekAgo} and s.created_at >= ${weekAgo})::int`,
+            cohort28: sql<number>`(select count(*) from users where created_at < ${start})::int`,
+            returnedPeriod: sql<number>`(select count(distinct s.user_id) from submissions s join users u on u.id = s.user_id where u.created_at < ${start} and s.created_at >= ${start})::int`,
+          }).from(users).limit(1),
+          db.select({
+            count: sql<number>`count(*) filter (where ${users.createdAt} < ${start})::int`,
+          }).from(users),
         ]);
 
         const toMap = (rows: Array<{ day: string; value: number }>) =>
@@ -284,17 +344,25 @@ export function createAdminRouter() {
         const uMap = toMap(userSeries);
         const sMap = toMap(subSeries);
         const rMap = toMap(revenueSeries);
+        let cumulative = usersBeforeStart[0]?.count || 0;
         const series = Array.from({ length: days }, (_, i) => {
           const d = new Date(start);
           d.setUTCDate(d.getUTCDate() + i);
           const key = dayKey(d);
+          cumulative += uMap.get(key) || 0;
           return {
             date: key,
             newUsers: uMap.get(key) || 0,
             completions: sMap.get(key) || 0,
             revenue: Math.round((rMap.get(key) || 0) * 100) / 100,
+            cumulativeUsers: cumulative,
           };
         });
+        const hourMap = new Map(peakHourRows.map((r) => [Number(r.hour), Number(r.value) || 0]));
+        const peakHours = Array.from({ length: 24 }, (_, h) => ({ hour: h, completions: hourMap.get(h) || 0 }));
+        const ts = todayStats[0];
+        const fs = funnelStats[0];
+        const rs = retentionStats[0];
 
         const cur = {
           newUsers: periodUsers[0]?.current || 0,
@@ -347,6 +415,36 @@ export function createAdminRouter() {
             topReferrers,
           },
           platformBreakdown,
+          today: {
+            newUsers: ts?.newUsers || 0,
+            completions: ts?.completions || 0,
+            submissions: ts?.submissions || 0,
+            activeUsers: ts?.activeUsers || 0,
+            revenue: Number((ts?.revenue || 0).toFixed(2)),
+            payouts: Number((ts?.payouts || 0).toFixed(2)),
+            referrals: ts?.referrals || 0,
+            pendingReview: ts?.pendingReview || 0,
+            deltaPct: {
+              newUsers: pct(ts?.newUsers || 0, ts?.newUsersYesterday || 0),
+              completions: pct(ts?.completions || 0, ts?.completionsYesterday || 0),
+              activeUsers: pct(ts?.activeUsers || 0, ts?.activeUsersYesterday || 0),
+            },
+          },
+          funnel: {
+            joined: fs?.joined || 0,
+            didTask: fs?.didTask || 0,
+            deposited: fs?.deposited || 0,
+            withdrew: fs?.withdrew || 0,
+          },
+          peakHours,
+          topCategories,
+          retention: {
+            cohort: rs?.cohort || 0,
+            returned: rs?.returned || 0,
+            rate: rs?.cohort ? Math.round(((rs.returned || 0) / rs.cohort) * 1000) / 10 : 0,
+            periodRate: rs?.cohort28 ? Math.round(((rs.returnedPeriod || 0) / rs.cohort28) * 1000) / 10 : 0,
+          },
+          generatedAt: new Date().toISOString(),
         });
       } catch (error) {
         console.error('Admin analytics error:', error);

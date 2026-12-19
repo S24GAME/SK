@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Copy,
   Loader2,
+  Nfc,
   QrCode,
   ShieldAlert,
   Upload,
@@ -197,8 +198,57 @@ export function WalletView({ user, onRequireAuth, onRefresh }: WalletViewProps) 
   const wdFee = activeWdMethod ? (wdNumeric * activeWdMethod.feePercent) / 100 : 0;
   const wdNet = Math.max(0, wdNumeric - wdFee);
 
+  const level =
+    user.trustScore >= 90 ? '👑 Diamond' :
+    user.trustScore >= 75 ? '💎 Platinum' :
+    user.trustScore >= 50 ? '🥇 Gold' :
+    user.trustScore >= 25 ? '🥈 Silver' : '🥉 Bronze';
+
   return (
     <div className="space-y-6">
+      {/* Premium bank-card style balance card */}
+      <div className="relative overflow-hidden rounded-[1.75rem] p-5 sm:p-6 text-white shadow-2xl shadow-emerald-950/60 border border-[#F3D37A]/30 bg-gradient-to-br from-[#0b3d2a] via-[#06231a] to-black">
+        <div className="pointer-events-none absolute -top-16 -right-10 w-56 h-56 rounded-full bg-[#D4AF37]/25 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-20 -left-8 w-56 h-56 rounded-full bg-emerald-400/20 blur-3xl" />
+        <div className="pointer-events-none absolute inset-0 opacity-[0.12] bg-[repeating-linear-gradient(115deg,transparent,transparent_14px,rgba(255,255,255,0.35)_15px)]" />
+        <div className="relative">
+          <div className="flex items-start justify-between">
+            <div>
+              <p className="text-[11px] tracking-[0.25em] font-bold text-[#F3D37A]">SL GLOBAL TASKS</p>
+              <p className="text-[10px] tracking-widest text-emerald-200/70 mt-0.5">PREMIUM WALLET</p>
+            </div>
+            <Nfc size={22} className="text-[#F3D37A] rotate-90" />
+          </div>
+          {/* Chip */}
+          <div className="mt-5 w-12 h-9 rounded-md bg-gradient-to-br from-[#F3D37A] via-[#D4AF37] to-[#9a7b1e] relative shadow-inner">
+            <div className="absolute inset-x-0 top-1/2 h-px bg-black/30" />
+            <div className="absolute inset-y-0 left-1/3 w-px bg-black/30" />
+            <div className="absolute inset-y-0 right-1/3 w-px bg-black/30" />
+          </div>
+          <p className="mt-5 text-[11px] tracking-widest text-emerald-200/70">AVAILABLE BALANCE</p>
+          <p className="font-mono-num text-4xl font-extrabold mt-1 text-white drop-shadow">
+            ${Number(user.walletBalance).toFixed(2)}
+          </p>
+          <p className="font-mono-num text-sm tracking-[0.2em] text-emerald-100/80 mt-3">
+            •••• •••• •••• {String(user.id).padStart(4, '0').slice(-4)}
+          </p>
+          <div className="flex items-end justify-between mt-4 gap-3">
+            <div className="min-w-0">
+              <p className="text-[10px] tracking-widest text-emerald-200/60">CARD HOLDER</p>
+              <p className="text-sm font-bold uppercase truncate">{user.displayName}</p>
+              {user.telegramUsername && (
+                <p className="text-[11px] text-emerald-200/70 truncate">@{user.telegramUsername}</p>
+              )}
+            </div>
+            <div className="text-right shrink-0">
+              <p className="text-[10px] tracking-widest text-emerald-200/60">LEVEL</p>
+              <p className="text-sm font-bold text-[#F3D37A]">{level}</p>
+              <p className="text-[11px] text-emerald-200/70">Honor {user.honorScore} · Trust {user.trustScore}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-white">Wallet & Treasury</h1>

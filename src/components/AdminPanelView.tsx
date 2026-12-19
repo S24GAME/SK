@@ -4,6 +4,7 @@ import {
   BarChart3,
   Bell,
   Check,
+  Copy,
   ExternalLink,
   FolderKanban,
   Plus,
@@ -55,6 +56,21 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
   const [section, setSection] = useState<AdminSection>('overview');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+  const copyText = async (id: number, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((c) => (c === id ? null : c)), 1800);
+  };
 
   // Overview
   const [metrics, setMetrics] = useState<Record<string, number>>({});
@@ -1347,9 +1363,27 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                   #{withdrawal.id} {withdrawal.methodName} · Net $
                   {Number(withdrawal.netAmount).toFixed(2)} — {userName}
                 </p>
-                <p className="text-xs text-emerald-300/75 font-mono-num">
-                  Dest: {withdrawal.destinationAddress} · Honor {userHonorScore} · Status:{' '}
-                  {withdrawal.status}
+                <div className="flex items-center gap-2 mt-1 flex-wrap">
+                  <span className="text-xs text-emerald-300/75">Dest:</span>
+                  <span className="text-sm font-mono-num font-semibold text-white break-all select-all">
+                    {withdrawal.destinationAddress}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => copyText(withdrawal.id, withdrawal.destinationAddress)}
+                    className={`inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg border text-[11px] font-bold transition-all active:scale-95 ${
+                      copiedId === withdrawal.id
+                        ? 'bg-emerald-500/30 border-emerald-400/60 text-emerald-100'
+                        : 'bg-white/10 border-white/20 text-zinc-100'
+                    }`}
+                    aria-label={`Copy withdraw number ${withdrawal.destinationAddress}`}
+                  >
+                    {copiedId === withdrawal.id ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedId === withdrawal.id ? 'Copied!' : 'Copy'}
+                  </button>
+                </div>
+                <p className="text-xs text-emerald-300/75 font-mono-num mt-1">
+                  Honor {userHonorScore} · Status: {withdrawal.status}
                 </p>
               </div>
               {withdrawal.status === 'pending' && (
