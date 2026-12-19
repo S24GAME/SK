@@ -15,7 +15,7 @@ export const botUsername = () => {
   if (env && !PLACEHOLDERS.has(env.toLowerCase()) && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(env)) {
     return env;
   }
-  return 'SLGlobalTask2026Bot';
+  return 'SL_GLOBAL_TASKS_bot';
 };
 export const miniAppUrl = () =>
   process.env['APP_URL'] || process.env['RENDER_EXTERNAL_URL'] || '';

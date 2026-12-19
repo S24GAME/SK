@@ -1,5 +1,5 @@
 import express from 'express';
-import { and, desc, eq, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, lt, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   appSettings,
@@ -130,6 +130,227 @@ export function createAdminRouter() {
       } catch (error) {
         console.error('Admin overview error:', error);
         res.status(500).json({ error: 'Failed to load admin overview.' });
+      }
+    },
+  );
+
+  // YouTube Studio-style Analytics (real DB data, period selectable)
+  router.get(
+    '/analytics',
+    requirePermission('dashboard:view'),
+    async (req: AuthRequest, res) => {
+      try {
+        const rawDays = Number(req.query.days);
+        const days = [7, 28, 90].includes(rawDays) ? rawDays : 28;
+        const start = new Date();
+        start.setUTCHours(0, 0, 0, 0);
+        start.setUTCDate(start.getUTCDate() - (days - 1));
+        const prevStart = new Date(start);
+        prevStart.setUTCDate(prevStart.getUTCDate() - days);
+        const dayKey = (d: Date) => d.toISOString().slice(0, 10);
+        const pct = (cur: number, prev: number) =>
+          prev > 0 ? Math.round(((cur - prev) / prev) * 1000) / 10 : cur > 0 ? 100 : 0;
+
+        const [
+          userTotals,
+          taskTotals,
+          subTotals,
+          moneyTotals,
+          referralTotals,
+          periodUsers,
+          periodSubs,
+          periodMoney,
+          periodReferrals,
+          userSeries,
+          subSeries,
+          revenueSeries,
+          topTasks,
+          topUsers,
+          topReferrers,
+          platformBreakdown,
+        ] = await Promise.all([
+          db.select({
+            totalUsers: sql<number>`count(*)::int`,
+            premiumUsers: sql<number>`count(*) filter (where ${users.isPremium} = true)::int`,
+          }).from(users),
+          db.select({
+            totalTasks: sql<number>`count(*)::int`,
+            activeTasks: sql<number>`count(*) filter (where ${tasks.status} = 'active')::int`,
+          }).from(tasks),
+          db.select({
+            totalSubmissions: sql<number>`count(*)::int`,
+            approved: sql<number>`count(*) filter (where ${submissions.status} = 'approved')::int`,
+            needsReview: sql<number>`count(*) filter (where ${submissions.status} = 'needs_review')::int`,
+            rejected: sql<number>`count(*) filter (where ${submissions.status} = 'rejected')::int`,
+          }).from(submissions),
+          db.select({
+            revenue: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved'), 0)::float`,
+            payouts: sql<number>`coalesce((select sum(net_amount) from withdrawals where status = 'approved'), 0)::float`,
+            pendingDeposits: sql<number>`coalesce((select sum(amount) from deposits where status = 'pending'), 0)::float`,
+            pendingWithdrawals: sql<number>`coalesce((select sum(amount) from withdrawals where status = 'pending'), 0)::float`,
+          }).from(users).limit(1),
+          db.select({
+            total: sql<number>`count(*)::int`,
+            qualified: sql<number>`count(*) filter (where ${referrals.firstTaskApproved} = true)::int`,
+            rewards: sql<number>`coalesce(sum(${referrals.rewardAmount}), 0)::float`,
+          }).from(referrals),
+          db.select({
+            current: sql<number>`count(*) filter (where ${users.createdAt} >= ${start})::int`,
+            previous: sql<number>`count(*) filter (where ${users.createdAt} >= ${prevStart} and ${users.createdAt} < ${start})::int`,
+          }).from(users),
+          db.select({
+            current: sql<number>`count(*) filter (where ${submissions.status} = 'approved' and ${submissions.createdAt} >= ${start})::int`,
+            previous: sql<number>`count(*) filter (where ${submissions.status} = 'approved' and ${submissions.createdAt} >= ${prevStart} and ${submissions.createdAt} < ${start})::int`,
+            activeUsers: sql<number>`count(distinct ${submissions.userId}) filter (where ${submissions.createdAt} >= ${start})::int`,
+          }).from(submissions),
+          db.select({
+            revenueCurrent: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved' and created_at >= ${start}), 0)::float`,
+            revenuePrevious: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved' and created_at >= ${prevStart} and created_at < ${start}), 0)::float`,
+            payoutsCurrent: sql<number>`coalesce((select sum(net_amount) from withdrawals where status = 'approved' and created_at >= ${start}), 0)::float`,
+            payoutsPrevious: sql<number>`coalesce((select sum(net_amount) from withdrawals where status = 'approved' and created_at >= ${prevStart} and created_at < ${start}), 0)::float`,
+          }).from(users).limit(1),
+          db.select({
+            current: sql<number>`count(*) filter (where ${referrals.createdAt} >= ${start})::int`,
+            previous: sql<number>`count(*) filter (where ${referrals.createdAt} >= ${prevStart} and ${referrals.createdAt} < ${start})::int`,
+          }).from(referrals),
+          db.select({
+            day: sql<string>`to_char(date_trunc('day', ${users.createdAt}), 'YYYY-MM-DD')`,
+            value: sql<number>`count(*)::int`,
+          }).from(users).where(gte(users.createdAt, start))
+            .groupBy(sql`date_trunc('day', ${users.createdAt})`),
+          db.select({
+            day: sql<string>`to_char(date_trunc('day', ${submissions.createdAt}), 'YYYY-MM-DD')`,
+            value: sql<number>`count(*)::int`,
+          }).from(submissions)
+            .where(and(eq(submissions.status, 'approved'), gte(submissions.createdAt, start)))
+            .groupBy(sql`date_trunc('day', ${submissions.createdAt})`),
+          db.select({
+            day: sql<string>`to_char(date_trunc('day', ${deposits.createdAt}), 'YYYY-MM-DD')`,
+            value: sql<number>`coalesce(sum(${deposits.amount}), 0)::float`,
+          }).from(deposits)
+            .where(and(eq(deposits.status, 'approved'), gte(deposits.createdAt, start)))
+            .groupBy(sql`date_trunc('day', ${deposits.createdAt})`),
+          db.select({
+            id: tasks.id,
+            title: tasks.title,
+            platform: tasks.platform,
+            reward: tasks.reward,
+            completions: sql<number>`count(${submissions.id})::int`,
+          }).from(submissions)
+            .innerJoin(tasks, eq(submissions.taskId, tasks.id))
+            .where(and(eq(submissions.status, 'approved'), gte(submissions.createdAt, start)))
+            .groupBy(tasks.id, tasks.title, tasks.platform, tasks.reward)
+            .orderBy(desc(sql`count(${submissions.id})`))
+            .limit(5),
+          db.select({
+            id: users.id,
+            displayName: users.displayName,
+            telegramUsername: users.telegramUsername,
+            avatarUrl: users.avatarUrl,
+            totalEarnings: users.totalEarnings,
+            honorScore: users.honorScore,
+            completions: sql<number>`count(${submissions.id})::int`,
+          }).from(submissions)
+            .innerJoin(users, eq(submissions.userId, users.id))
+            .where(and(eq(submissions.status, 'approved'), gte(submissions.createdAt, start)))
+            .groupBy(users.id, users.displayName, users.telegramUsername, users.avatarUrl, users.totalEarnings, users.honorScore)
+            .orderBy(desc(sql`count(${submissions.id})`))
+            .limit(5),
+          db.select({
+            id: users.id,
+            displayName: users.displayName,
+            telegramUsername: users.telegramUsername,
+            avatarUrl: users.avatarUrl,
+            referralCount: sql<number>`count(${referrals.id})::int`,
+          }).from(referrals)
+            .innerJoin(users, eq(referrals.referrerUserId, users.id))
+            .where(gte(referrals.createdAt, start))
+            .groupBy(users.id, users.displayName, users.telegramUsername, users.avatarUrl)
+            .orderBy(desc(sql`count(${referrals.id})`))
+            .limit(5),
+          db.select({
+            platform: tasks.platform,
+            completions: sql<number>`count(${submissions.id})::int`,
+          }).from(submissions)
+            .innerJoin(tasks, eq(submissions.taskId, tasks.id))
+            .where(and(eq(submissions.status, 'approved'), gte(submissions.createdAt, start)))
+            .groupBy(tasks.platform)
+            .orderBy(desc(sql`count(${submissions.id})`))
+            .limit(6),
+        ]);
+
+        const toMap = (rows: Array<{ day: string; value: number }>) =>
+          new Map(rows.map((r) => [r.day, Number(r.value) || 0]));
+        const uMap = toMap(userSeries);
+        const sMap = toMap(subSeries);
+        const rMap = toMap(revenueSeries);
+        const series = Array.from({ length: days }, (_, i) => {
+          const d = new Date(start);
+          d.setUTCDate(d.getUTCDate() + i);
+          const key = dayKey(d);
+          return {
+            date: key,
+            newUsers: uMap.get(key) || 0,
+            completions: sMap.get(key) || 0,
+            revenue: Math.round((rMap.get(key) || 0) * 100) / 100,
+          };
+        });
+
+        const cur = {
+          newUsers: periodUsers[0]?.current || 0,
+          completions: periodSubs[0]?.current || 0,
+          revenue: Number((periodMoney[0]?.revenueCurrent || 0).toFixed(2)),
+          payouts: Number((periodMoney[0]?.payoutsCurrent || 0).toFixed(2)),
+          referrals: periodReferrals[0]?.current || 0,
+        };
+        const prev = {
+          newUsers: periodUsers[0]?.previous || 0,
+          completions: periodSubs[0]?.previous || 0,
+          revenue: Number((periodMoney[0]?.revenuePrevious || 0).toFixed(2)),
+          payouts: Number((periodMoney[0]?.payoutsPrevious || 0).toFixed(2)),
+          referrals: periodReferrals[0]?.previous || 0,
+        };
+
+        res.json({
+          days,
+          totals: {
+            totalUsers: userTotals[0]?.totalUsers || 0,
+            premiumUsers: userTotals[0]?.premiumUsers || 0,
+            totalTasks: taskTotals[0]?.totalTasks || 0,
+            activeTasks: taskTotals[0]?.activeTasks || 0,
+            totalSubmissions: subTotals[0]?.totalSubmissions || 0,
+            approvedCompletions: subTotals[0]?.approved || 0,
+            needsReview: subTotals[0]?.needsReview || 0,
+            rejected: subTotals[0]?.rejected || 0,
+            revenue: Number((moneyTotals[0]?.revenue || 0).toFixed(2)),
+            payouts: Number((moneyTotals[0]?.payouts || 0).toFixed(2)),
+            pendingDeposits: Number((moneyTotals[0]?.pendingDeposits || 0).toFixed(2)),
+            pendingWithdrawals: Number((moneyTotals[0]?.pendingWithdrawals || 0).toFixed(2)),
+            activeUsers: periodSubs[0]?.activeUsers || 0,
+          },
+          period: cur,
+          previous: prev,
+          deltaPct: {
+            newUsers: pct(cur.newUsers, prev.newUsers),
+            completions: pct(cur.completions, prev.completions),
+            revenue: pct(cur.revenue, prev.revenue),
+            payouts: pct(cur.payouts, prev.payouts),
+            referrals: pct(cur.referrals, prev.referrals),
+          },
+          series,
+          topTasks,
+          topUsers,
+          referralStats: {
+            total: referralTotals[0]?.total || 0,
+            qualified: referralTotals[0]?.qualified || 0,
+            rewards: Number((referralTotals[0]?.rewards || 0).toFixed(2)),
+            topReferrers,
+          },
+          platformBreakdown,
+        });
+      } catch (error) {
+        console.error('Admin analytics error:', error);
+        res.status(500).json({ error: 'Failed to load analytics.' });
       }
     },
   );

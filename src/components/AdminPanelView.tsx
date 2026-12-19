@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { authFetch } from '../lib/supabase';
+import { AdminAnalytics } from './AdminAnalytics';
 import { ROLES } from '../lib/rbac';
 import {
   SOCIAL_TASK_TYPES_BY_PLATFORM,
@@ -328,7 +329,7 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
   };
 
   const navItems: Array<{ id: AdminSection; label: string }> = [
-    { id: 'overview', label: 'Dashboard' },
+    { id: 'overview', label: 'Analytics' },
     { id: 'reports', label: 'Reports & Fraud' },
     { id: 'users', label: 'Users & Scores' },
     { id: 'tasks', label: 'Tasks & Jobs' },
@@ -390,21 +391,17 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
         </div>
       )}
 
-      {/* Overview */}
+      {/* Overview — YouTube Studio-style analytics */}
       {section === 'overview' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          <AdminAnalytics />
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[
-              { label: 'Total Users', value: metrics['totalUsers'] ?? 0 },
-              { label: 'Total Wallets', value: `$${(metrics['totalWallets'] ?? 0).toFixed(2)}` },
-              { label: 'Active Tasks', value: metrics['activeTasks'] ?? 0 },
               { label: 'Pending AI Reviews', value: metrics['pendingReviews'] ?? 0 },
               { label: 'Pending Deposits', value: metrics['pendingDeposits'] ?? 0 },
               { label: 'Pending Withdrawals', value: metrics['pendingWithdrawals'] ?? 0 },
               { label: 'Open Tickets', value: metrics['openTickets'] ?? 0 },
-              { label: 'User Jobs', value: metrics['userJobs'] ?? 0 },
-              { label: 'Suspended Users', value: metrics['suspendedUsers'] ?? 0 },
-              { label: 'Paid Out', value: `$${(metrics['totalPaidOut'] ?? 0).toFixed(2)}` },
             ].map((k) => (
               <div key={k.label} className="glass-panel rounded-xl p-4">
                 <p className="text-[11px] text-emerald-300/75">{k.label}</p>

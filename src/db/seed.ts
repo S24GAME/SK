@@ -78,6 +78,13 @@ export async function ensureSeedData(): Promise<void> {
         })
         .onConflictDoNothing();
 
+      // Keep the Official Bot link pointing at the real bot username
+      // (learned from getMe) even on already-seeded databases.
+      await db
+        .update(officialLinks)
+        .set({ url: `https://t.me/${botUsername()}` })
+        .where(eq(officialLinks.key, 'official_bot'));
+
       const existingSentinel = await db
         .select()
         .from(appSettings)
