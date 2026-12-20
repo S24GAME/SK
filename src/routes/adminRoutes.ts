@@ -660,6 +660,77 @@ export function createAdminRouter() {
     }
   });
 
+
+  // Bulk import many tasks at once (Excel/CSV/paste from Admin panel).
+  router.post('/tasks/bulk', requirePermission('tasks:manage'), async (req: AuthRequest, res) => {
+    try {
+      const { defaults = {}, rows = [] } = req.body as {
+        defaults?: Record<string, unknown>;
+        rows?: Array<Record<string, unknown>>;
+      };
+      if (!Array.isArray(rows) || rows.length === 0) {
+        res.status(400).json({ error: 'No rows to import.' });
+        return;
+      }
+      if (rows.length > 500) {
+        res.status(400).json({ error: 'Max 500 rows per import.' });
+        return;
+      }
+      const errors: Array<{ row: number; error: string }> = [];
+      const values: Array<typeof tasks.$inferInsert> = [];
+      rows.forEach((r, i) => {
+        const get = (k: string) => String(r[k] ?? defaults[k] ?? '').trim();
+        const platform = get('platform') || 'TikTok';
+        const taskType = get('taskType') || get('type') || 'Follow';
+        const targetUrl = get('targetUrl') || get('url') || get('link');
+        const targetHandle = get('targetHandle') || get('handle') || get('username');
+        const reward = Number(r['reward'] ?? defaults['reward'] ?? 0.1);
+        const slots = Math.max(1, Math.floor(Number(r['totalSlots'] ?? r['slots'] ?? defaults['totalSlots'] ?? defaults['slots'] ?? 100)));
+        if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+          errors.push({ row: i + 1, error: 'Missing/invalid targetUrl (link)' });
+          return;
+        }
+        if (!Number.isFinite(reward) || reward < 0.01) {
+          errors.push({ row: i + 1, error: 'Reward must be at least $0.01' });
+          return;
+        }
+        const title = get('title') || `${platform} ${taskType}${targetHandle ? ' ' + targetHandle : ''}`;
+        const description = get('description') || `Complete ${taskType} on ${platform}${targetHandle ? ' for ' + targetHandle : ''}, then submit proof.`;
+        values.push({
+          title: title.slice(0, 140),
+          description: description.slice(0, 2000),
+          instructions: description.slice(0, 2000),
+          platform,
+          taskType,
+          targetHandle,
+          category: get('category') || 'Social Growth',
+          reward,
+          estimatedTime: get('estimatedTime') || '2 min',
+          difficulty: 'Easy',
+          targetUrl,
+          proofType: get('proofType') || 'screenshot',
+          isAiVerified: true,
+          isFeatured: false,
+          totalSlots: slots,
+          remainingSlots: slots,
+          status: 'active',
+          country: 'Global',
+          language: 'English',
+        });
+      });
+      let created = 0;
+      if (values.length > 0) {
+        const inserted = await db.insert(tasks).values(values).returning({ id: tasks.id });
+        created = inserted.length;
+      }
+      await logAdminAction(req, 'BULK_IMPORT_TASKS', 'task', 0, { created, skipped: errors.length });
+      res.json({ created, skipped: errors.length, errors: errors.slice(0, 50) });
+    } catch (error) {
+      console.error('Bulk import error:', error);
+      res.status(500).json({ error: 'Bulk import failed.' });
+    }
+  });
+
   router.patch('/tasks/:id', requirePermission('tasks:manage'), async (req: AuthRequest, res) => {
     try {
       const taskId = Number(req.params['id']);

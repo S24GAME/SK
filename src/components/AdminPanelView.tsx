@@ -207,6 +207,10 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
     'all' | 'pending_approval' | 'active' | 'paused' | 'rejected' | 'user_jobs'
   >('all');
   const [rewardEditMap, setRewardEditMap] = useState<Record<number, string>>({});
+  const [bulkText, setBulkText] = useState('');
+  const [bulkRows, setBulkRows] = useState<Array<Record<string, string>>>([]);
+  const [bulkResult, setBulkResult] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const [newCatName, setNewCatName] = useState('');
   const [newCatDesc, setNewCatDesc] = useState('');
@@ -226,6 +230,95 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
   const [bannerSubtitle, setBannerSubtitle] = useState('');
 
   const [ticketReplyMap, setTicketReplyMap] = useState<Record<number, string>>({});
+
+
+  const parseBulkText = (text: string): Array<Record<string, string>> => {
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length === 0) return [];
+    const split = (line: string) =>
+      line.includes('\t') ? line.split('\t') : line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((c) => c.replace(/^"|"$/g, '').trim());
+    const first = split(lines[0]).map((h) => h.toLowerCase().replace(/[^a-z]/g, ''));
+    const known = ['platform','tasktype','type','category','handle','username','title','targeturl','url','link','reward','slots','totalslots','description'];
+    const hasHeader = first.some((h) => known.includes(h));
+    const headers = hasHeader ? first : ['platform','tasktype','handle','targeturl','reward','slots'];
+    const body = hasHeader ? lines.slice(1) : lines;
+    return body.map((line) => {
+      const cells = split(line);
+      // A bare link per line: use current platform/type defaults.
+      if (cells.length === 1 && /^https?:\/\//i.test(cells[0])) {
+        return { targeturl: cells[0] };
+      }
+      const row: Record<string, string> = {};
+      headers.forEach((h, i) => { if (cells[i] !== undefined) row[h] = cells[i].trim(); });
+      return row;
+    }).filter((r) => Object.values(r).some(Boolean));
+  };
+
+  const normalizeBulkRow = (r: Record<string, string>) => ({
+    platform: r.platform || newTaskPlatform,
+    taskType: r.tasktype || r.type || newTaskType,
+    category: r.category || newTaskCategory,
+    targetHandle: r.handle || r.username || r.targethandle || '',
+    title: r.title || '',
+    targetUrl: r.targeturl || r.url || r.link || '',
+    reward: r.reward || newTaskReward,
+    totalSlots: r.slots || r.totalslots || newTaskSlots,
+    description: r.description || '',
+  });
+
+  const handleBulkFile = async (file: File) => {
+    setBulkResult('');
+    try {
+      if (/\.xlsx?$/i.test(file.name)) {
+        const XLSX = await import('xlsx');
+        const wb = XLSX.read(await file.arrayBuffer());
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        const csv = XLSX.utils.sheet_to_csv(sheet);
+        setBulkText(csv);
+        setBulkRows(parseBulkText(csv));
+      } else {
+        const text = await file.text();
+        setBulkText(text);
+        setBulkRows(parseBulkText(text));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'File read failed. Use .xlsx, .xls or .csv');
+    }
+  };
+
+  const downloadBulkTemplate = () => {
+    const csv = [
+      'platform,taskType,category,handle,targetUrl,reward,slots,title,description',
+      'TikTok,Follow,Social Growth,@example1,https://www.tiktok.com/@example1,0.10,100,,',
+      'TikTok,Like,Social Growth,@example2,https://www.tiktok.com/@example2/video/123,0.05,200,,',
+    ].join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = 'sl-bulk-tasks-template.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  const runBulkImport = async () => {
+    const rows = bulkRows.map(normalizeBulkRow);
+    const valid = rows.filter((r) => /^https?:\/\//i.test(r.targetUrl));
+    if (valid.length === 0) { setError('No valid rows: each row needs a targetUrl link.'); return; }
+    setBulkBusy(true); setBulkResult(''); setError('');
+    try {
+      const res = await authFetch('/api/admin/tasks/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ defaults: {}, rows: valid }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Bulk import failed.');
+      setBulkResult(`✅ Imported ${data.created} tasks · skipped ${data.skipped + (rows.length - valid.length)} rows`);
+      setBulkRows([]); setBulkText('');
+      await loadSection('tasks');
+      onRefreshBootstrap();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Bulk import failed.');
+    } finally { setBulkBusy(false); }
+  };
 
   const loadSection = async (sec: AdminSection) => {
     setError('');
@@ -906,6 +999,53 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
             >
               <Plus size={14} />
               <span>Publish Task</span>
+            </button>
+          </div>
+
+
+          {/* Bulk Import */}
+          <div className="glass-panel rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-white">📥 Bulk Import Tasks (Excel / CSV / Paste)</h2>
+              <button type="button" onClick={downloadBulkTemplate}
+                className="min-h-[36px] px-3 rounded-lg border border-[#D4AF37]/40 text-[#F3D37A] text-xs font-semibold">
+                ⬇ Download Template (CSV)
+              </button>
+            </div>
+            <p className="text-xs text-emerald-300/75">
+              Columns: platform, taskType, category, handle, targetUrl, reward, slots — or paste one link per line.
+              Empty fields use the platform/type/reward selected above. Example: many TikTok Follow links at once.
+            </p>
+            <input type="file" accept=".xlsx,.xls,.csv,.txt"
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleBulkFile(f); }}
+              className="block w-full text-xs text-emerald-100 file:mr-3 file:min-h-[38px] file:px-3 file:rounded-lg file:border-0 file:bg-[#D4AF37] file:text-[#06130E] file:font-semibold" />
+            <textarea value={bulkText} rows={5}
+              onChange={(e) => { setBulkText(e.target.value); setBulkRows(parseBulkText(e.target.value)); }}
+              placeholder={"Paste rows here, e.g.\nhttps://www.tiktok.com/@user1\nhttps://www.tiktok.com/@user2"}
+              className="w-full px-3 py-2 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white" />
+            {bulkRows.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-[#F3D37A]">
+                  Preview: {bulkRows.length} rows · {bulkRows.map(normalizeBulkRow).filter((r) => /^https?:\/\//i.test(r.targetUrl)).length} valid
+                </p>
+                <div className="max-h-44 overflow-y-auto rounded-xl border border-emerald-500/15 divide-y divide-emerald-500/10">
+                  {bulkRows.slice(0, 20).map((r, i) => {
+                    const n = normalizeBulkRow(r);
+                    const ok = /^https?:\/\//i.test(n.targetUrl);
+                    return (
+                      <div key={i} className="px-3 py-2 text-[11px] flex items-center justify-between gap-2">
+                        <span className="truncate text-emerald-100">{n.platform} · {n.taskType} · {n.targetHandle || n.targetUrl || '(no link)'}</span>
+                        <span className={ok ? 'text-emerald-300 shrink-0' : 'text-red-300 shrink-0'}>{ok ? `$${n.reward}` : 'invalid'}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            {bulkResult && <p className="text-xs font-semibold text-emerald-300">{bulkResult}</p>}
+            <button type="button" disabled={bulkBusy || bulkRows.length === 0} onClick={() => void runBulkImport()}
+              className="min-h-[42px] px-4 rounded-xl gold-gradient-btn text-xs font-semibold disabled:opacity-50">
+              {bulkBusy ? 'Importing…' : `Import ${bulkRows.length} Tasks`}
             </button>
           </div>
 

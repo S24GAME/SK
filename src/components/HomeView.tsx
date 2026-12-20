@@ -140,9 +140,9 @@ export function HomeView({
   );
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6 sl-fade-up">
       {/* Hero Banner & Official Links */}
-      <section className="relative overflow-hidden rounded-2xl border border-[#D4AF37]/25">
+      <section className="relative overflow-hidden rounded-3xl border border-[#D4AF37]/35 sl-glow-card">
         <img
           src="/src/assets/images/sl_hero_emerald_gold_1797171256890.jpg"
           alt="SL Global Tasks emerald and gold backdrop"
@@ -156,7 +156,7 @@ export function HomeView({
                 Telegram Mini App · Gemini AI Proof Verification
               </p>
               <h1 className="text-2xl sm:text-4xl font-bold text-white tracking-tight text-balance">
-                Earn Verified Global Rewards Across 16 Platforms
+                SL Global Tasks — Earn, Refer & Grow 🚀
               </h1>
               <p className="text-sm text-emerald-100/80 leading-relaxed">
                 Complete micro-tasks with automated AI proof screening, launch your own escrow-backed

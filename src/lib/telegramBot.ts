@@ -53,6 +53,19 @@ function openAppKeyboard(startParam?: string) {
   };
 }
 
+// Pending referral codes from /start <code>, keyed by Telegram user id.
+// This is the reliable path: if the user opens the Mini App via the chat
+// menu button (which cannot carry ?ref=) instead of the inline button,
+// the code is still applied at Telegram auth time.
+const pendingReferrals = new Map<string, { code: string; at: number }>();
+export function takePendingReferral(telegramId: string): string | undefined {
+  const hit = pendingReferrals.get(String(telegramId));
+  if (!hit) return undefined;
+  pendingReferrals.delete(String(telegramId));
+  if (Date.now() - hit.at > 7 * 24 * 3600 * 1000) return undefined;
+  return hit.code;
+}
+
 const WELCOME =
   '👋 <b>Welcome to SL Global Tasks!</b>\n\nTap the button below to open the app 👇';
 
@@ -68,6 +81,10 @@ export async function handleTelegramUpdate(update: any): Promise<void> {
   const [rawCmd, ...args] = text.trim().split(/\s+/);
   const cmd = rawCmd.split('@')[0].toLowerCase();
   const startParam = cmd === '/start' ? args.join(' ').trim() || undefined : undefined;
+  const fromId = msg?.from?.id;
+  if (startParam && fromId) {
+    pendingReferrals.set(String(fromId), { code: startParam, at: Date.now() });
+  }
 
   await api('sendMessage', {
     chat_id: chatId,

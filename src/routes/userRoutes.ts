@@ -31,7 +31,7 @@ import {
 } from '../lib/gemini.ts';
 import { adjustUserScore, creditApprovedSubmission } from '../lib/wallet.ts';
 import { getSupabasePublicConfig } from '../lib/supabase-admin.ts';
-import { botUsername } from '../lib/telegramBot.ts';
+import { botUsername, takePendingReferral } from '../lib/telegramBot.ts';
 import {
   generateReferralCode,
   isBootstrapTelegramAdmin,
@@ -123,22 +123,29 @@ function isSafeHttpUrl(urlStr: string): boolean {
   }
 }
 
-async function applyReferralIfEligible(referredUserId: number, referralCodeInput?: string) {
+async function applyReferralIfEligible(
+  referredUserId: number,
+  referralCodeInput?: string,
+): Promise<{ applied: boolean; reason: string }> {
   const code = (referralCodeInput || '').trim().toUpperCase();
-  if (!code) return;
+  if (!code) return { applied: false, reason: 'no_code' };
   const [user] = await db.select().from(users).where(eq(users.id, referredUserId)).limit(1);
-  if (!user || user.referredByUserId) return;
+  if (!user) return { applied: false, reason: 'user_not_found' };
+  if (user.referredByUserId) return { applied: false, reason: 'already_referred' };
 
   const [referrer] = await db
     .select()
     .from(users)
-    .where(eq(users.referralCode, code))
+    .where(sql`upper(${users.referralCode}) = ${code}`)
     .limit(1);
-  if (!referrer) return;
+  if (!referrer) {
+    console.log(`Referral not applied: code ${code} has no referrer`);
+    return { applied: false, reason: 'code_not_found' };
+  }
 
   // Prevent self-referral
-  if (referrer.id === user.id || (referrer.email && referrer.email === user.email)) {
-    return;
+  if (referrer.id === user.id || (referrer.email && user.email && referrer.email === user.email)) {
+    return { applied: false, reason: 'self_referral' };
   }
 
   const existingRef = await db
@@ -146,7 +153,7 @@ async function applyReferralIfEligible(referredUserId: number, referralCodeInput
     .from(referrals)
     .where(eq(referrals.referredUserId, user.id))
     .limit(1);
-  if (existingRef.length > 0) return;
+  if (existingRef.length > 0) return { applied: false, reason: 'already_referred' };
 
   await db
     .update(users)
@@ -161,6 +168,8 @@ async function applyReferralIfEligible(referredUserId: number, referralCodeInput
     channelJoined: false,
     firstTaskApproved: false,
   });
+  console.log(`Referral applied: user ${user.id} referred by ${referrer.id} (${code})`);
+  return { applied: true, reason: 'applied' };
 }
 
 export function createUserRouter() {
@@ -389,7 +398,7 @@ export function createUserRouter() {
         userRecord = updated;
       }
 
-      const refCode = referralCode || verified.startParam;
+      const refCode = referralCode || verified.startParam || takePendingReferral(tgId);
       if (refCode) {
         await applyReferralIfEligible(userRecord.id, refCode);
       }
@@ -1529,10 +1538,24 @@ export function createUserRouter() {
         referralRewardAmount: settings.referralRewardAmount,
         requireOfficialChannelForReferral: settings.requireOfficialChannelForReferral,
         referrals: rows,
+        referralCount: rows.length,
       });
     } catch (error) {
       console.error('Referrals fetch error:', error);
       res.status(500).json({ error: 'Failed to load referrals.' });
+    }
+  });
+
+  // Claim a pending referral code after login (retry path if the code
+  // arrived after the auth call, e.g. pasted link opened in browser).
+  router.post('/referrals/claim', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const { referralCode } = req.body as { referralCode?: string };
+      const result = await applyReferralIfEligible(req.dbUser!.id, referralCode);
+      res.json({ ok: result.applied, ...result });
+    } catch (error) {
+      console.error('Referral claim error:', error);
+      res.status(500).json({ error: 'Failed to apply referral.' });
     }
   });
 

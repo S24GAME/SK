@@ -13,6 +13,7 @@ import {
   Mail,
   Settings,
   Shield,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -117,8 +118,14 @@ export default function App() {
       params.get('start_param') ||
       hashParams.get('tgWebAppStartParam') ||
       hashParams.get('startapp');
-    if (urlRef) {
-      sessionStorage.setItem('sl_pending_ref', urlRef);
+    const hashData = hashParams.get('tgWebAppData');
+    const hashRef = hashData
+      ? new URLSearchParams(hashData).get('start_param')
+      : null;
+    const pendingRef = urlRef || hashRef;
+    if (pendingRef) {
+      sessionStorage.setItem('sl_pending_ref', pendingRef);
+      localStorage.setItem('sl_pending_ref', pendingRef);
     }
 
     // Telegram Mini App integration
@@ -143,6 +150,7 @@ export default function App() {
       tg.expand?.();
       if (tg.initDataUnsafe?.start_param) {
         sessionStorage.setItem('sl_pending_ref', tg.initDataUnsafe.start_param);
+        localStorage.setItem('sl_pending_ref', tg.initDataUnsafe.start_param);
       }
       if (tg.initData) {
         fetch('/api/auth/telegram', {
@@ -150,7 +158,7 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             initData: tg.initData,
-            referralCode: sessionStorage.getItem('sl_pending_ref') || undefined,
+            referralCode: sessionStorage.getItem('sl_pending_ref') || localStorage.getItem('sl_pending_ref') || undefined,
           }),
         })
           .then((r) => (r.ok ? r.json() : null))
@@ -158,6 +166,26 @@ export default function App() {
             if (data?.token) {
               setTelegramSessionToken(data.token);
               setUser(data.user);
+              const claimCode =
+                sessionStorage.getItem('sl_pending_ref') ||
+                localStorage.getItem('sl_pending_ref');
+              if (claimCode && !data.user?.referredByUserId) {
+                authFetch('/api/referrals/claim', {
+                  method: 'POST',
+                  body: JSON.stringify({ referralCode: claimCode }),
+                })
+                  .then((r) => r.json())
+                  .then((claim) => {
+                    if (claim?.applied || claim?.reason === 'already_referred') {
+                      sessionStorage.removeItem('sl_pending_ref');
+                      localStorage.removeItem('sl_pending_ref');
+                    }
+                  })
+                  .catch(() => {});
+              } else if (data.user?.referredByUserId) {
+                sessionStorage.removeItem('sl_pending_ref');
+                localStorage.removeItem('sl_pending_ref');
+              }
               loadBootstrap();
               loadProfileAndNotifications();
             }
@@ -266,8 +294,7 @@ export default function App() {
     { id: 'tasks', label: 'Tasks', icon: ListChecks },
     { id: 'jobs', label: 'Post Job', icon: Briefcase },
     { id: 'wallet', label: 'Wallet', icon: Wallet },
-    { id: 'referrals', label: 'Referrals', icon: Award },
-    { id: 'support', label: 'Support', icon: Headphones },
+    { id: 'referrals', label: 'Team', icon: Users },
     ...(isAdmin ? [{ id: 'admin' as ActiveTab, label: 'Admin', icon: Shield }] : []),
   ];
 
@@ -390,7 +417,22 @@ export default function App() {
                 <p className="mt-2">{bootstrapError}</p>
                 <button type="button" onClick={() => { setBootstrapError(''); loadBootstrap(); }} className="mt-4 px-5 py-2.5 rounded-xl gold-gradient-btn text-xs font-semibold">আবার Try করো</button>
               </>
-            ) : 'Loading SL Global Tasks...'}
+            ) : (
+              <div className="py-10 flex flex-col items-center gap-5 sl-fade-up">
+                <div className="relative w-24 h-24">
+                  <div className="absolute inset-0 rounded-full border-2 border-[#D4AF37]/25" />
+                  <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-[#F3D37A] sl-spin" />
+                  <img src="/src/assets/images/sl_global_logo_1797171255880.jpg" alt="SL Global Tasks" className="absolute inset-2 w-20 h-20 rounded-full object-cover" />
+                </div>
+                <div>
+                  <p className="font-display text-xl font-bold text-white">SL Global Tasks</p>
+                  <p className="text-xs text-emerald-300/80 mt-1">Loading your dashboard…</p>
+                </div>
+                <div className="w-52 h-1.5 rounded-full bg-emerald-950 overflow-hidden">
+                  <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-emerald-400 to-[#F3D37A] sl-loadbar" />
+                </div>
+              </div>
+            )}
           </div>
         ) : activeTab === 'home' ? (
           <HomeView
@@ -448,13 +490,14 @@ export default function App() {
       {/* Mobile Thumb-Zone Bottom Tab Bar */}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 glass-panel border-t border-emerald-500/20">
         <div
-          className={`grid ${isAdmin ? 'grid-cols-5' : 'grid-cols-4'} items-center h-16 px-1`}
+          className={`grid ${isAdmin ? 'grid-cols-6' : 'grid-cols-5'} items-center h-16 px-1`}
         >
           {[
             { id: 'home', label: 'Home', icon: Home },
             { id: 'tasks', label: 'Tasks', icon: ListChecks },
             { id: 'jobs', label: 'Post Job', icon: Briefcase },
             { id: 'wallet', label: 'Wallet', icon: Wallet },
+            { id: 'referrals', label: 'Team', icon: Users },
             ...(isAdmin ? [{ id: 'admin' as ActiveTab, label: 'Admin', icon: Shield }] : []),
           ].map((item) => {
             const Icon = item.icon;

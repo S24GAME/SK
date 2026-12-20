@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Plus, Search, ShieldCheck, XCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock, LayoutGrid, Plus, Search, ShieldCheck, XCircle } from 'lucide-react';
 import { authFetch } from '../lib/supabase';
 import {
   SUPPORTED_PLATFORMS,
@@ -26,7 +26,7 @@ interface SubmissionRow {
 
 export function TasksView({ tasks, user, onStartTask, onGoPostJob }: TasksViewProps) {
   const [subTab, setSubTab] = useState<'browse' | 'submissions'>('browse');
-  const [selectedPlatform, setSelectedPlatform] = useState('All');
+  const [selectedPlatform, setSelectedPlatform] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [mySubmissions, setMySubmissions] = useState<SubmissionRow[]>([]);
   const [loadingSubs, setLoadingSubs] = useState(false);
@@ -105,8 +105,35 @@ export function TasksView({ tasks, user, onStartTask, onGoPostJob }: TasksViewPr
         </div>
       </div>
 
-      {subTab === 'browse' ? (
+      {subTab === 'browse' && selectedPlatform === null ? (
+        <div className="space-y-4 sl-fade-up">
+          <p className="text-sm font-semibold text-white">Choose a category</p>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+            <button type="button" onClick={() => setSelectedPlatform('All')}
+              className="glass-panel rounded-2xl p-4 flex flex-col items-center gap-2 hover:border-[#D4AF37]/50 transition-colors min-h-[104px] justify-center">
+              <LayoutGrid size={26} className="text-[#F3D37A]" />
+              <span className="text-sm font-bold text-white">All Tasks</span>
+              <span className="text-[11px] text-emerald-300/75">{tasks.length} tasks</span>
+            </button>
+            {SUPPORTED_PLATFORMS.map((platform) => {
+              const count = tasks.filter((t) => t.platform === platform).length;
+              return (
+                <button key={platform} type="button" onClick={() => setSelectedPlatform(platform)}
+                  className="glass-panel rounded-2xl p-4 flex flex-col items-center gap-2 hover:border-[#D4AF37]/50 transition-colors min-h-[104px] justify-center">
+                  <PlatformIcon platform={platform} size={26} />
+                  <span className="text-sm font-bold text-white">{platform}</span>
+                  <span className="text-[11px] text-emerald-300/75">{count} tasks</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : subTab === 'browse' ? (
         <>
+          <button type="button" onClick={() => setSelectedPlatform(null)}
+            className="flex items-center gap-1.5 text-xs font-semibold text-[#F3D37A] min-h-[36px]">
+            <ArrowLeft size={15} /> Categories · {selectedPlatform}
+          </button>
           <div className="relative">
             <Search
               size={16}
