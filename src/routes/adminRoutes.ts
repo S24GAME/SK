@@ -1764,6 +1764,15 @@ export function createAdminRouter() {
         ...(incoming.dailyBonusAmount !== undefined
           ? { dailyBonusAmount: Number(incoming.dailyBonusAmount) }
           : {}),
+        ...(incoming.leaderboardPrizeFirst !== undefined
+          ? { leaderboardPrizeFirst: Math.max(0, Number(incoming.leaderboardPrizeFirst) || 0) }
+          : {}),
+        ...(incoming.leaderboardPrizeSecond !== undefined
+          ? { leaderboardPrizeSecond: Math.max(0, Number(incoming.leaderboardPrizeSecond) || 0) }
+          : {}),
+        ...(incoming.leaderboardPrizeThird !== undefined
+          ? { leaderboardPrizeThird: Math.max(0, Number(incoming.leaderboardPrizeThird) || 0) }
+          : {}),
         ...(incoming.requireOfficialChannelForReferral !== undefined
           ? {
               requireOfficialChannelForReferral: Boolean(

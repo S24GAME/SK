@@ -13,6 +13,7 @@ import {
   Mail,
   Settings,
   Shield,
+  User,
   Users,
   Wallet,
   X,
@@ -491,7 +492,7 @@ export default function App() {
       {/* Mobile Thumb-Zone Bottom Tab Bar */}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 glass-panel border-t border-emerald-500/20">
         <div
-          className={`grid ${isAdmin ? 'grid-cols-6' : 'grid-cols-5'} items-center h-16 px-1`}
+          className={`grid ${isAdmin ? 'grid-cols-7' : 'grid-cols-6'} items-center h-16 px-0.5`}
         >
           {[
             { id: 'home', label: 'Home', icon: Home },
@@ -500,20 +501,21 @@ export default function App() {
             { id: 'wallet', label: 'Wallet', icon: Wallet },
             { id: 'referrals', label: 'Team', icon: Users },
             ...(isAdmin ? [{ id: 'admin' as ActiveTab, label: 'Admin', icon: Shield }] : []),
+            { id: 'profile', label: 'Profile', icon: User },
           ].map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.id;
+            const active = item.id === 'profile' ? showSettings : activeTab === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id as ActiveTab)}
+                onClick={() => (item.id === 'profile' ? setShowSettings(true) : setActiveTab(item.id as ActiveTab))}
                 className={`flex flex-col items-center justify-center min-h-[44px] ${
                   active ? 'text-[#F3D37A]' : 'text-emerald-200/70'
                 }`}
               >
                 <Icon size={20} />
-                <span className="text-[10px] font-medium mt-1 whitespace-nowrap">
+                <span className="text-[9px] font-medium mt-1 whitespace-nowrap">
                   {item.label}
                 </span>
               </button>

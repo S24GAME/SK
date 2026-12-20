@@ -2082,6 +2082,16 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                 className="w-full min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-white font-mono-num"
               />
             </div>
+            {([
+              ['leaderboardPrizeFirst', 'Leaderboard 1st Prize ($)', 5],
+              ['leaderboardPrizeSecond', 'Leaderboard 2nd Prize ($)', 3],
+              ['leaderboardPrizeThird', 'Leaderboard 3rd Prize ($)', 1],
+            ] as const).map(([key, label, fallback]) => (
+              <div key={key}>
+                <label className="block text-emerald-200 mb-1">{label}</label>
+                <input type="number" step="0.5" min="0" value={Number(settings[key] ?? fallback)} onChange={(e) => setSettings((s) => ({ ...s, [key]: Number(e.target.value) }))} className="w-full min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-white font-mono-num" />
+              </div>
+            ))}
             <div className="flex items-end">
               <label className="flex items-center gap-2 min-h-[40px] cursor-pointer text-emerald-100">
                 <input

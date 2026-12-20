@@ -216,6 +216,9 @@ export interface BootstrapPayload {
     minHonorScoreForWithdraw: number;
     referralRewardAmount: number;
     dailyBonusAmount: number;
+    leaderboardPrizeFirst?: number;
+    leaderboardPrizeSecond?: number;
+    leaderboardPrizeThird?: number;
     requireOfficialChannelForReferral: boolean;
     continueDelaySeconds: number;
     platformName: string;

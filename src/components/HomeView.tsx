@@ -60,6 +60,8 @@ export function HomeView({
   onRequireAuth,
 }: HomeViewProps) {
   const [bonusMessage, setBonusMessage] = useState('');
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const prizes = [bootstrap.settings.leaderboardPrizeFirst ?? 5, bootstrap.settings.leaderboardPrizeSecond ?? 3, bootstrap.settings.leaderboardPrizeThird ?? 1];
   const [claimingBonus, setClaimingBonus] = useState(false);
 
   const officialItems = bootstrap.officialLinks.filter((l) => l.category === 'official');
@@ -277,7 +279,7 @@ export function HomeView({
       <section className="grid grid-cols-3 gap-3 sm:gap-4">
         {[
           { label: 'Support', sub: 'Help & AI', icon: Headphones, action: () => onNavigate('support') },
-          { label: 'Leaderboard', sub: 'Top earners', icon: Trophy, action: () => document.getElementById('home-leaderboard')?.scrollIntoView({ behavior: 'smooth' }) },
+          { label: 'Leaderboard', sub: `Win up to $${Number(prizes[0]).toFixed(2)}`, icon: Trophy, action: () => setShowLeaderboard(true) },
           { label: 'Team', sub: 'Referrals', icon: Users, action: () => onNavigate('referrals') },
         ].map((c) => {
           const Icon = c.icon;
@@ -299,19 +301,54 @@ export function HomeView({
       </section>
  
 
-      {/* Leaderboard */}
-      <section id="home-leaderboard" className="glass-panel rounded-2xl p-5 space-y-3">
-        <h2 className="text-base font-bold text-white flex items-center gap-2"><Trophy size={18} className="text-[#F3D37A]" /> Leaderboard</h2>
-        {(bootstrap.leaderboard || []).slice(0,5).map((e,i)=>(
-          <div key={e.id} className="flex items-center gap-3 py-1.5">
-            <span className="font-mono-num text-[#F3D37A] font-bold w-7">#{i+1}</span>
-            {e.avatarUrl ? <img src={e.avatarUrl} alt="" className="w-9 h-9 rounded-full object-cover" /> : <span className="w-9 h-9 rounded-full bg-emerald-500/20 flex items-center justify-center text-sm font-bold text-white">{(e.displayName||'?').slice(0,1)}</span>}
-            <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-white truncate">{e.displayName}</p><p className="text-[11px] text-emerald-300/75">Honor {e.honorScore}</p></div>
-            <span className="font-mono-num text-sm text-[#F3D37A]">${Number(e.totalEarnings).toFixed(2)}</span>
+      {/* Recent activity (real approved withdrawals) */}
+      {recentWithdrawals.length > 0 && (
+        <section className="glass-panel rounded-2xl p-5 space-y-3">
+          <h2 className="text-base font-bold text-white">Recent Activities</h2>
+          {recentWithdrawals.slice(0, 4).map((w, i) => (
+            <div key={i} className="flex items-center justify-between gap-3 text-xs">
+              <span className="text-emerald-100 truncate">{w.name} withdrew via {w.methodName}</span>
+              <span className="font-mono-num text-[#F3D37A] font-bold shrink-0">${Number(w.amount).toFixed(2)}</span>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* Leaderboard modal — opened from the Home button only */}
+      {showLeaderboard && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-3" onClick={() => setShowLeaderboard(false)}>
+          <div className="glass-panel w-full max-w-md rounded-3xl p-5 space-y-4 max-h-[85vh] overflow-y-auto sl-fade-up border border-[#D4AF37]/30" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold text-white flex items-center gap-2"><Trophy size={20} className="text-[#F3D37A]" /> Leaderboard</h2>
+              <button type="button" aria-label="Close leaderboard" onClick={() => setShowLeaderboard(false)} className="min-h-[40px] min-w-[40px] rounded-xl text-emerald-200 hover:bg-emerald-900/40">✕</button>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5 text-center">
+              {prizes.map((prize, i) => (
+                <div key={i} className={`rounded-2xl p-3 border ${i === 0 ? 'border-[#D4AF37]/60 bg-[#D4AF37]/15' : 'border-emerald-500/20 bg-emerald-950/50'}`}>
+                  <p className="text-xl">{['🥇', '🥈', '🥉'][i]}</p>
+                  <p className="text-[11px] text-emerald-200/80 mt-1">{['1st Prize', '2nd Prize', '3rd Prize'][i]}</p>
+                  <p className="font-mono-num text-base font-extrabold text-[#F3D37A]">${Number(prize).toFixed(2)}</p>
+                </div>
+              ))}
+            </div>
+            <p className="text-[11px] text-emerald-300/75">Top earners win these prizes. Prizes are paid by admin after review — not automatic.</p>
+            <div className="space-y-1">
+              {(bootstrap.leaderboard || []).slice(0, 10).map((e, i) => (
+                <div key={e.id} className="flex items-center gap-3 py-1.5">
+                  <span className="font-mono-num text-[#F3D37A] font-bold w-8">{['🥇', '🥈', '🥉'][i] || `#${i + 1}`}</span>
+                  {e.avatarUrl ? <img src={e.avatarUrl} alt="" className="w-9 h-9 rounded-full object-cover" /> : <span className="w-9 h-9 rounded-full bg-emerald-500/20 flex items-center justify-center text-sm font-bold text-white">{(e.displayName || '?').slice(0, 1)}</span>}
+                  <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-white truncate">{e.displayName}</p><p className="text-[11px] text-emerald-300/75">Honor {e.honorScore}</p></div>
+                  <div className="text-right shrink-0">
+                    <p className="font-mono-num text-sm text-[#F3D37A]">${Number(e.totalEarnings).toFixed(2)}</p>
+                    {i < 3 && <p className="text-[10px] text-emerald-300/80">Prize ${Number(prizes[i]).toFixed(2)}</p>}
+                  </div>
+                </div>
+              ))}
+              {(bootstrap.leaderboard || []).length === 0 && <p className="text-xs text-emerald-300/75">No earners yet — complete tasks to reach the top!</p>}
+            </div>
           </div>
-        ))}
-        {(bootstrap.leaderboard||[]).length===0 && <p className="text-xs text-emerald-300/75">No earners yet.</p>}
-      </section>
+        </div>
+      )}
 
       {/* Live withdrawal popup (real data only) */}
       {wdPopup !== null && recentWithdrawals[wdPopup] && (
