@@ -454,9 +454,9 @@ export function createUserRouter() {
         getUserPendingEarnings(uid),
       ]);
       const [approvedRows, rejectedRows, referralRows, wdRows] = await Promise.all([
-        db.select({ count: count() }).from(submissions).where(and(eq(submissions.userId, uid), eq(submissions.status, 'approved'))),
-        db.select({ count: count() }).from(submissions).where(and(eq(submissions.userId, uid), eq(submissions.status, 'rejected'))),
-        db.select({ count: count() }).from(referrals).where(eq(referrals.referrerUserId, uid)),
+        db.select({ count: sql<number>`count(*)::int` }).from(submissions).where(and(eq(submissions.userId, uid), eq(submissions.status, 'approved'))),
+        db.select({ count: sql<number>`count(*)::int` }).from(submissions).where(and(eq(submissions.userId, uid), eq(submissions.status, 'rejected'))),
+        db.select({ count: sql<number>`count(*)::int` }).from(referrals).where(eq(referrals.referrerUserId, uid)),
         db.select().from(withdrawals).where(eq(withdrawals.userId, uid)).orderBy(desc(withdrawals.createdAt)).limit(10),
       ]);
       const approvedCount = Number(approvedRows[0]?.count || 0);
