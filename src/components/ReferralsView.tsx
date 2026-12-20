@@ -29,7 +29,7 @@ export function ReferralsView({ user, onRequireAuth }: ReferralsViewProps) {
   const [requireChannel, setRequireChannel] = useState(false);
   const [copied, setCopied] = useState(false);
   const [channelStatus, setChannelStatus] = useState('');
-  const [botUsername, setBotUsername] = useState('SLGlobalTask2026Bot');
+  const [botUsername, setBotUsername] = useState('SL_GLOBAL_TASKS_bot');
 
   useEffect(() => {
     if (!user) return;

@@ -217,11 +217,37 @@ export function createUserRouter() {
 
       const pendingEarnings = req.dbUser ? await getUserPendingEarnings(req.dbUser.id) : 0;
 
+      // Recent REAL approved (paid) withdrawals for the Home live popup,
+      // anonymized server-side. Empty when none exist — never fabricated.
+      const recentWd = await db
+        .select({
+          amount: withdrawals.netAmount,
+          methodName: withdrawals.methodName,
+          createdAt: withdrawals.createdAt,
+          reviewedAt: withdrawals.reviewedAt,
+          displayName: users.displayName,
+        })
+        .from(withdrawals)
+        .innerJoin(users, eq(withdrawals.userId, users.id))
+        .where(eq(withdrawals.status, 'approved'))
+        .orderBy(desc(withdrawals.reviewedAt), desc(withdrawals.createdAt))
+        .limit(10);
+      const recentWithdrawals = recentWd.map((w) => {
+        const first = (w.displayName || 'M').trim().charAt(0).toUpperCase() || 'M';
+        return {
+          name: `${first}***`,
+          amount: Number(w.amount),
+          methodName: w.methodName,
+          at: (w.reviewedAt || w.createdAt)?.toISOString?.() || null,
+        };
+      });
+
       res.json({
         officialLinks: links,
         banners: activeBanners,
         tasks: activeTasks,
         leaderboard: topEarners,
+        recentWithdrawals,
         socialCategories: categories.filter((c) => c.isEnabled),
         settings: {
           minHonorScoreForWithdraw: settings.minHonorScoreForWithdraw,

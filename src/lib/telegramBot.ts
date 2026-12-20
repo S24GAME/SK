@@ -41,8 +41,12 @@ async function api(method: string, body: Record<string, unknown>) {
 function openAppKeyboard(startParam?: string) {
   const url = miniAppUrl();
   if (!url) return undefined;
+  // Pass the referral code as ?ref= (read directly by the Mini App) as well
+  // as tgWebAppStartParam: Telegram does not reliably convert the latter
+  // into initData start_param for inline web_app buttons, which silently
+  // dropped referral attribution.
   const webAppUrl = startParam
-    ? `${url}${url.includes('?') ? '&' : '?'}tgWebAppStartParam=${encodeURIComponent(startParam)}`
+    ? `${url}${url.includes('?') ? '&' : '?'}ref=${encodeURIComponent(startParam)}&tgWebAppStartParam=${encodeURIComponent(startParam)}`
     : url;
   return {
     inline_keyboard: [[{ text: '🚀 Open SL Global Tasks', web_app: { url: webAppUrl } }]],

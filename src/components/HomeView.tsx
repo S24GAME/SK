@@ -1,9 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
   Award,
   Bot,
-  CheckCircle2,
   Copy,
   Facebook,
   Gift,
@@ -19,14 +18,12 @@ import {
 } from 'lucide-react';
 import { authFetch } from '../lib/supabase';
 import {
-  extractTargetHandle,
   safeHref,
   type BootstrapPayload,
   type OfficialLink,
   type TaskItem,
   type UserProfile,
 } from '../types';
-import { PlatformIcon } from './PlatformIcon';
 
 interface HomeViewProps {
   bootstrap: BootstrapPayload;
@@ -60,7 +57,6 @@ export function HomeView({
   bootstrap,
   user,
   onNavigate,
-  onStartTask,
   onRefresh,
   onRequireAuth,
 }: HomeViewProps) {
@@ -71,8 +67,28 @@ export function HomeView({
   const officialItems = bootstrap.officialLinks.filter((l) => l.category === 'official');
   const socialItems = bootstrap.officialLinks.filter((l) => l.category === 'social');
 
-  const featuredTasks = bootstrap.tasks.filter((t) => t.isFeatured).slice(0, 4);
-  const aiVerifiedTasks = bootstrap.tasks.filter((t) => t.isAiVerified).slice(0, 4);
+  // Occasional live-withdrawal popup: real approved withdrawals only
+  // (anonymized by the server). Hidden entirely when there is no real data.
+  const recentWithdrawals = bootstrap.recentWithdrawals || [];
+  const [wdPopup, setWdPopup] = useState<number | null>(null);
+  useEffect(() => {
+    if (recentWithdrawals.length === 0) return;
+    let idx = 0;
+    let hideTimer: number | undefined;
+    const show = () => {
+      setWdPopup(idx % recentWithdrawals.length);
+      idx += 1;
+      hideTimer = window.setTimeout(() => setWdPopup(null), 4500);
+    };
+    const first = window.setTimeout(show, 3500);
+    const interval = window.setInterval(show, 18000);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(interval);
+      if (hideTimer) window.clearTimeout(hideTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recentWithdrawals.length]);
 
   const handleClaimDailyBonus = async () => {
     if (!user) {
@@ -346,140 +362,46 @@ export function HomeView({
         </div>
       </section>
 
-      {/* Featured Tasks */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg sm:text-xl font-bold text-white">Featured Tasks</h2>
-            <p className="text-xs text-emerald-300/75">
-              High-priority verified campaigns with open slots
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('tasks')}
-            className="text-xs font-semibold text-[#F3D37A] hover:underline whitespace-nowrap shrink-0"
-          >
-            View all tasks
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {featuredTasks.map((task) => {
-            const handle = extractTargetHandle(task.targetHandle, task.targetUrl);
-            return (
-              <div
-                key={task.id}
-                className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 hover:border-[#D4AF37]/35 transition-colors"
-              >
-                <div className="flex items-start gap-3">
-                  <PlatformIcon platform={task.platform} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
-                      <span className="text-[#F3D37A]">{task.platform}</span>
-                      <span className="text-emerald-400/50">·</span>
-                      <span className="text-emerald-200">{task.taskType || 'Follow'}</span>
-                      <span className="text-emerald-400/50">·</span>
-                      <span className="font-mono-num text-emerald-300/85 truncate">{handle}</span>
-                    </div>
-                    <h3 className="text-sm sm:text-base font-semibold text-white line-clamp-1 mt-0.5">
-                      {task.title}
-                    </h3>
-                    <p className="text-xs text-emerald-200/75 mt-1 line-clamp-2">
-                      {task.description}
-                    </p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <span className="font-mono-num text-base font-bold text-[#F3D37A]">
-                      ${Number(task.reward).toFixed(2)}
-                    </span>
-                    <p className="text-[10px] text-emerald-300/70">USD</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 pt-3 border-t border-emerald-500/15">
-                  <div className="flex items-center gap-2 text-xs text-emerald-300/75 truncate">
-                    {task.isAiVerified && (
-                      <>
-                        <span className="flex items-center gap-1 text-emerald-300">
-                          <ShieldCheck size={13} />
-                          <span>AI Verified</span>
-                        </span>
-                        <span aria-hidden="true">·</span>
-                      </>
-                    )}
-                    <span>{task.estimatedTime}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono-num">{task.remainingSlots} slots left</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onStartTask(task)}
-                    className="min-h-[40px] px-4 rounded-xl gold-gradient-btn text-xs font-semibold whitespace-nowrap shrink-0"
-                  >
-                    ▶ Start Task
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+      {/* Support / Leaderboard / Team entries */}
+      <section className="grid grid-cols-3 gap-3 sm:gap-4">
+        {[
+          { label: 'Support', sub: 'Help & AI', icon: Headphones, action: () => onNavigate('support') },
+          {
+            label: 'Leaderboard',
+            sub: 'Top earners',
+            icon: Trophy,
+            action: () =>
+              document
+                .getElementById('home-leaderboard')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+          },
+          { label: 'Team', sub: 'Referrals', icon: Users, action: () => onNavigate('referrals') },
+        ].map((c) => {
+          const Icon = c.icon;
+          return (
+            <button
+              key={c.label}
+              type="button"
+              onClick={c.action}
+              className="glass-panel rounded-2xl p-4 flex flex-col items-center gap-1.5 text-center hover:border-[#D4AF37]/40 transition-colors min-h-[44px]"
+            >
+              <span className="w-10 h-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center text-[#F3D37A]">
+                <Icon size={20} />
+              </span>
+              <span className="text-sm font-bold text-white">{c.label}</span>
+              <span className="text-[11px] text-emerald-300/75">{c.sub}</span>
+            </button>
+          );
+        })}
       </section>
 
-      {/* AI Verified Tasks & Leaderboard Preview */}
-      <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-4">
-          <div className="flex items-center gap-2">
-            <ShieldCheck size={18} className="text-[#F3D37A]" />
-            <h2 className="text-lg font-bold text-white">AI-Verified Tasks</h2>
-          </div>
-          <div className="space-y-2.5">
-            {aiVerifiedTasks.map((task) => (
-              <div
-                key={task.id}
-                className="glass-card-subtle rounded-xl p-3.5 flex items-center justify-between gap-3"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <PlatformIcon platform={task.platform} size={16} />
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-emerald-50 truncate">{task.title}</p>
-                    <p className="text-xs text-emerald-300/70 flex items-center gap-1.5 mt-0.5 truncate">
-                      <CheckCircle2 size={12} className="text-emerald-400 shrink-0" />
-                      <span>AI Verified</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{task.platform} {task.taskType || 'Follow'}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono-num truncate">
-                        {extractTargetHandle(task.targetHandle, task.targetUrl)}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono-num">{task.remainingSlots} left</span>
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  <span className="font-mono-num text-sm font-bold text-[#F3D37A]">
-                    ${Number(task.reward).toFixed(2)} USD
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onStartTask(task)}
-                    className="min-h-[38px] px-3.5 rounded-lg border border-[#D4AF37]/35 bg-[#D4AF37]/10 text-[#F3D37A] text-xs font-semibold hover:bg-[#D4AF37]/20 whitespace-nowrap"
-                  >
-                    ▶ Start Task
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Leaderboard Preview */}
+      {/* Leaderboard */}
+      <section id="home-leaderboard" className="scroll-mt-20">
         <div className="glass-panel rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Trophy size={18} className="text-[#F3D37A]" />
-              <h2 className="text-base font-bold text-white">Leaderboard Preview</h2>
+              <h2 className="text-base font-bold text-white">Leaderboard</h2>
             </div>
             <span className="text-xs text-emerald-300/70">Top Earners</span>
           </div>
@@ -522,6 +444,34 @@ export function HomeView({
           </div>
         </div>
       </section>
+      {/* Live withdrawal popup (real data only) */}
+      {wdPopup !== null && recentWithdrawals[wdPopup] && (
+        <div className="fixed left-3 bottom-20 lg:bottom-6 z-50 glass-panel rounded-2xl px-4 py-3 flex items-center gap-3 shadow-2xl border border-[#D4AF37]/30 max-w-[calc(100vw-1.5rem)]">
+          <span className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/25 flex items-center justify-center text-emerald-300 shrink-0">
+            <Wallet size={18} />
+          </span>
+          <div className="text-xs min-w-0">
+            <p className="text-emerald-50 font-semibold truncate">
+              {recentWithdrawals[wdPopup].name} withdrew $
+              {Number(recentWithdrawals[wdPopup].amount).toFixed(2)}
+            </p>
+            <p className="text-emerald-300/75 truncate">
+              via {recentWithdrawals[wdPopup].methodName}
+              {recentWithdrawals[wdPopup].at
+                ? ` · ${new Date(recentWithdrawals[wdPopup].at as string).toLocaleDateString()}`
+                : ''}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={() => setWdPopup(null)}
+            className="text-emerald-300/70 hover:text-white text-sm px-1 shrink-0"
+          >
+            ✕
+          </button>
+        </div>
+      )}
     </div>
   );
 }

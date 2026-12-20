@@ -109,7 +109,14 @@ export default function App() {
   useEffect(() => {
     // Capture referral code from URL ?ref= or Telegram start_param
     const params = new URLSearchParams(window.location.search);
-    const urlRef = params.get('ref');
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const urlRef =
+      params.get('ref') ||
+      params.get('tgWebAppStartParam') ||
+      params.get('startapp') ||
+      params.get('start_param') ||
+      hashParams.get('tgWebAppStartParam') ||
+      hashParams.get('startapp');
     if (urlRef) {
       sessionStorage.setItem('sl_pending_ref', urlRef);
     }
@@ -441,14 +448,13 @@ export default function App() {
       {/* Mobile Thumb-Zone Bottom Tab Bar */}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 glass-panel border-t border-emerald-500/20">
         <div
-          className={`grid ${isAdmin ? 'grid-cols-6' : 'grid-cols-5'} items-center h-16 px-1`}
+          className={`grid ${isAdmin ? 'grid-cols-5' : 'grid-cols-4'} items-center h-16 px-1`}
         >
           {[
             { id: 'home', label: 'Home', icon: Home },
             { id: 'tasks', label: 'Tasks', icon: ListChecks },
             { id: 'jobs', label: 'Post Job', icon: Briefcase },
             { id: 'wallet', label: 'Wallet', icon: Wallet },
-            { id: 'support', label: 'Support', icon: Headphones },
             ...(isAdmin ? [{ id: 'admin' as ActiveTab, label: 'Admin', icon: Shield }] : []),
           ].map((item) => {
             const Icon = item.icon;

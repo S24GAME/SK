@@ -203,6 +203,12 @@ export interface BootstrapPayload {
   banners: BannerItem[];
   tasks: TaskItem[];
   leaderboard: LeaderboardEntry[];
+  recentWithdrawals?: Array<{
+    name: string;
+    amount: number;
+    methodName: string;
+    at: string | null;
+  }>;
   settings: {
     minHonorScoreForWithdraw: number;
     referralRewardAmount: number;
