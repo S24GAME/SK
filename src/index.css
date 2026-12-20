@@ -13,7 +13,12 @@
 
   body {
     font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
-    background-color: #06130e;
+    background-color: #04100b;
+    background-image:
+      radial-gradient(900px 500px at 85% -10%, rgba(212,175,55,.14), transparent 60%),
+      radial-gradient(800px 520px at -10% 25%, rgba(16,185,129,.13), transparent 60%),
+      linear-gradient(180deg, #071a12 0%, #04100b 55%, #030b08 100%);
+    background-attachment: fixed;
     color: #ecfdf5;
     overflow-x: hidden;
   }
@@ -29,8 +34,9 @@
 }
 
 .glass-panel {
-  background: rgba(11, 31, 23, 0.92);
-  border: 1px solid rgba(212, 175, 55, 0.16);
+  background: linear-gradient(160deg, rgba(18,48,36,.96), rgba(8,26,19,.96) 55%, rgba(6,19,14,.98));
+  border: 1px solid rgba(212, 175, 55, 0.22);
+  box-shadow: 0 12px 34px rgba(0,0,0,.42), inset 0 1px 0 rgba(243,211,122,.10);
 }
 
 .glass-card-subtle {
@@ -39,8 +45,10 @@
 }
 
 .gold-gradient-btn {
-  background: linear-gradient(135deg, #d4af37 0%, #f3d37a 50%, #c59b27 100%);
+  background: linear-gradient(135deg, #b8912a 0%, #f3d37a 45%, #d4af37 70%, #a87f1f 100%);
   color: #06130e;
+  box-shadow: 0 6px 20px rgba(212,175,55,.35), inset 0 1px 0 rgba(255,255,255,.45);
+  font-weight: 700;
 }
 
 .gold-gradient-btn:hover {

@@ -166,14 +166,14 @@ export function TasksView({ tasks, user, onStartTask, onGoPostJob }: TasksViewPr
             ))}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4">
             {filteredTasks.map((task) => {
               const handle = extractTargetHandle(task.targetHandle, task.targetUrl);
               const taskTypeLabel = task.taskType || 'Follow';
               return (
                 <div
                   key={task.id}
-                  className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 hover:border-[#D4AF37]/35 transition-colors"
+                  className="glass-panel rounded-2xl p-3 sm:p-5 flex flex-col justify-between gap-3 hover:border-[#D4AF37]/45 transition-colors"
                 >
                   <div className="flex items-start gap-3">
                     <PlatformIcon platform={task.platform} />
@@ -185,7 +185,7 @@ export function TasksView({ tasks, user, onStartTask, onGoPostJob }: TasksViewPr
                         <span className="text-emerald-400/50">·</span>
                         <span className="font-mono-num text-emerald-300/85 truncate">{handle}</span>
                       </div>
-                      <h3 className="text-base font-semibold text-white line-clamp-1 mt-0.5">
+                      <h3 className="text-sm sm:text-base font-semibold text-white line-clamp-2 mt-0.5">
                         {task.title}
                       </h3>
                       <p className="text-xs text-emerald-200/75 mt-1 line-clamp-2">
@@ -200,7 +200,7 @@ export function TasksView({ tasks, user, onStartTask, onGoPostJob }: TasksViewPr
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-emerald-500/15 text-xs text-emerald-300/75">
+                  <div className="flex flex-col gap-2.5 pt-3 border-t border-emerald-500/15 text-xs text-emerald-300/75">
                     <div className="flex items-center gap-2 truncate">
                       {task.isAiVerified && (
                         <>
@@ -221,7 +221,7 @@ export function TasksView({ tasks, user, onStartTask, onGoPostJob }: TasksViewPr
                     <button
                       type="button"
                       onClick={() => onStartTask(task)}
-                      className="min-h-[40px] px-4 rounded-xl gold-gradient-btn text-xs font-semibold whitespace-nowrap shrink-0"
+                      className="min-h-[40px] w-full px-3 rounded-xl gold-gradient-btn text-xs font-semibold whitespace-nowrap"
                     >
                       ▶ Start Task
                     </button>
