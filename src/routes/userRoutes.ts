@@ -226,6 +226,27 @@ export function createUserRouter() {
 
       const pendingEarnings = req.dbUser ? await getUserPendingEarnings(req.dbUser.id) : 0;
 
+      // Signed-in user's OWN paid out + referral count for Home stats
+      // (not global/bot-wide totals). Guests get 0.
+      let myTotalPaidOut = 0;
+      let myTotalReferrals = 0;
+      if (req.dbUser) {
+        const [paid] = await db
+          .select({
+            total: sql<number>`coalesce(sum(${withdrawals.netAmount}), 0)::float`,
+          })
+          .from(withdrawals)
+          .where(
+            and(eq(withdrawals.userId, req.dbUser.id), eq(withdrawals.status, 'approved')),
+          );
+        myTotalPaidOut = Number((paid?.total || 0).toFixed(2));
+        const [refCount] = await db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(referrals)
+          .where(eq(referrals.referrerUserId, req.dbUser.id));
+        myTotalReferrals = refCount?.count || 0;
+      }
+
       // Recent REAL approved (paid) withdrawals for the Home live popup,
       // anonymized server-side. Empty when none exist — never fabricated.
       const recentWd = await db
@@ -271,6 +292,8 @@ export function createUserRouter() {
           activeTasksCount: activeTasks.length,
           approvedSubmissions: subCount?.count || 0,
           totalPaidOut: Number((counts[0]?.totalPaidOut || 0).toFixed(2)),
+          myTotalPaidOut,
+          myTotalReferrals,
         },
         user: req.dbUser ? { ...req.dbUser, pendingEarnings } : null,
         telegramBotUsername: botUsername(),

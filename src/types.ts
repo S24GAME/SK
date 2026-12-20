@@ -222,6 +222,8 @@ export interface BootstrapPayload {
     activeTasksCount: number;
     approvedSubmissions: number;
     totalPaidOut: number;
+    myTotalPaidOut?: number;
+    myTotalReferrals?: number;
   };
   user: UserProfile | null;
   socialCategories?: SocialCategoryItem[];

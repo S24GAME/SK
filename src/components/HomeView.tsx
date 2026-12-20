@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
-  Award,
   Bot,
-  Copy,
   Facebook,
   Gift,
   Globe,
@@ -11,7 +9,6 @@ import {
   Megaphone,
   Plus,
   ShieldCheck,
-  Trophy,
   Users,
   Wallet,
   Youtube,
@@ -62,7 +59,6 @@ export function HomeView({
 }: HomeViewProps) {
   const [bonusMessage, setBonusMessage] = useState('');
   const [claimingBonus, setClaimingBonus] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
 
   const officialItems = bootstrap.officialLinks.filter((l) => l.category === 'official');
   const socialItems = bootstrap.officialLinks.filter((l) => l.category === 'social');
@@ -113,15 +109,6 @@ export function HomeView({
     }
   };
 
-  const handleCopyRef = async () => {
-    if (!user) {
-      onRequireAuth();
-      return;
-    }
-    await navigator.clipboard.writeText(user.referralCode);
-    setCopiedCode(true);
-    window.setTimeout(() => setCopiedCode(false), 1800);
-  };
 
   const renderOfficialButton = (item: OfficialLink) => (
     <a
@@ -216,14 +203,14 @@ export function HomeView({
         {[
           {
             label: 'Total Paid Out',
-            value: `$${bootstrap.stats.totalPaidOut.toLocaleString('en-US', {
+            value: `$${(bootstrap.stats.myTotalPaidOut ?? 0).toLocaleString('en-US', {
               minimumFractionDigits: 2,
               maximumFractionDigits: 2,
             })}`,
           },
           { label: 'Active Tasks', value: String(bootstrap.stats.activeTasksCount) },
           { label: 'Verified Completions', value: String(bootstrap.stats.approvedSubmissions) },
-          { label: 'Global Members', value: String(bootstrap.stats.totalUsers) },
+          { label: 'Total Referral', value: String(bootstrap.stats.myTotalReferrals ?? 0) },
         ].map((stat) => (
           <div key={stat.label} className="glass-panel rounded-2xl p-4">
             <p className="text-xs text-emerald-300/75">{stat.label}</p>
@@ -235,7 +222,7 @@ export function HomeView({
       </section>
 
       {/* Wallet Card + Daily Bonus + Referral Card */}
-      <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Wallet Card */}
         <div className="glass-panel rounded-2xl p-5 flex flex-col justify-between space-y-4">
           <div className="flex items-start justify-between gap-3">
@@ -315,61 +302,12 @@ export function HomeView({
           </button>
         </div>
 
-        {/* Referral Quick Card */}
-        <div className="glass-panel rounded-2xl p-5 flex flex-col justify-between space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-xs text-emerald-300/75">Referral Program</p>
-              <p className="font-mono-num text-2xl font-bold text-white mt-1">
-                +${Number(bootstrap.settings.referralRewardAmount).toFixed(2)} / qualified user
-              </p>
-              <p className="text-xs text-emerald-200/75 mt-1">
-                Paid after invitee completes 1st AI-verified task
-              </p>
-            </div>
-            <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center text-[#F3D37A]">
-              <Award size={20} />
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div className="flex-1 min-h-[42px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 flex items-center justify-between text-xs">
-              <span className="font-mono-num text-emerald-100 truncate">
-                {user ? user.referralCode : 'Sign in for code'}
-              </span>
-              <button
-                type="button"
-                onClick={handleCopyRef}
-                className="text-[#F3D37A] hover:underline flex items-center gap-1 ml-2 shrink-0"
-              >
-                <Copy size={13} />
-                <span>{copiedCode ? 'Copied' : 'Copy'}</span>
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('referrals')}
-              className="min-h-[42px] px-4 rounded-xl border border-emerald-500/25 bg-emerald-950/60 text-xs font-semibold text-emerald-100 hover:bg-emerald-900/40 whitespace-nowrap shrink-0"
-            >
-              Invite
-            </button>
-          </div>
-        </div>
       </section>
 
-      {/* Support / Leaderboard / Team entries */}
-      <section className="grid grid-cols-3 gap-3 sm:gap-4">
+      {/* Support / Team entries */}
+      <section className="grid grid-cols-2 gap-3 sm:gap-4">
         {[
           { label: 'Support', sub: 'Help & AI', icon: Headphones, action: () => onNavigate('support') },
-          {
-            label: 'Leaderboard',
-            sub: 'Top earners',
-            icon: Trophy,
-            action: () =>
-              document
-                .getElementById('home-leaderboard')
-                ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-          },
           { label: 'Team', sub: 'Referrals', icon: Users, action: () => onNavigate('referrals') },
         ].map((c) => {
           const Icon = c.icon;
@@ -389,56 +327,7 @@ export function HomeView({
           );
         })}
       </section>
-
-      {/* Leaderboard */}
-      <section id="home-leaderboard" className="scroll-mt-20">
-        <div className="glass-panel rounded-2xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Trophy size={18} className="text-[#F3D37A]" />
-              <h2 className="text-base font-bold text-white">Leaderboard</h2>
-            </div>
-            <span className="text-xs text-emerald-300/70">Top Earners</span>
-          </div>
-
-          <div className="divide-y divide-emerald-500/10">
-            {bootstrap.leaderboard.slice(0, 5).map((entry, idx) => (
-              <div key={entry.id} className="py-2.5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="font-mono-num text-xs font-bold text-[#F3D37A] w-5">
-                    #{idx + 1}
-                  </span>
-                  <img
-                    src={
-                      entry.avatarUrl ||
-                      '/src/assets/images/sl_default_avatar_1797171255504.jpg'
-                    }
-                    alt={entry.displayName}
-                    referrerPolicy="no-referrer"
-                    className="w-8 h-8 rounded-full object-cover border border-[#D4AF37]/30 shrink-0"
-                  />
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-emerald-50 truncate">
-                      {entry.displayName}
-                    </p>
-                    <p className="text-[11px] text-emerald-300/70 font-mono-num">
-                      Honor {entry.honorScore}
-                    </p>
-                  </div>
-                </div>
-                <span className="font-mono-num text-xs font-bold text-emerald-300 shrink-0">
-                  ${Number(entry.totalEarnings).toFixed(2)}
-                </span>
-              </div>
-            ))}
-            {bootstrap.leaderboard.length === 0 && (
-              <p className="text-xs text-emerald-300/70 py-4 text-center">
-                Complete tasks to climb the global leaderboard.
-              </p>
-            )}
-          </div>
-        </div>
-      </section>
+ 
       {/* Live withdrawal popup (real data only) */}
       {wdPopup !== null && recentWithdrawals[wdPopup] && (
         <div className="fixed left-3 bottom-20 lg:bottom-6 z-50 glass-panel rounded-2xl px-4 py-3 flex items-center gap-3 shadow-2xl border border-[#D4AF37]/30 max-w-[calc(100vw-1.5rem)]">
