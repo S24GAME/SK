@@ -154,7 +154,18 @@ export function HomeView({
         </div>
       </section>
 
-      {/* Hero Banner & Official Links */}
+
+      {/* Withdraw + Official links right below balance card */}
+      <button type="button" onClick={() => onNavigate('wallet')} className="w-full min-h-[48px] rounded-2xl gold-gradient-btn text-sm font-bold">Withdraw</button>
+      <section className="glass-panel rounded-2xl p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold text-emerald-200/90">Official Channels & Links</h2>
+          {socialItems.length > 0 && (<div className="flex items-center gap-3 text-xs text-emerald-300/80">{socialItems.map((s) => (<a key={s.id} href={safeHref(s.url)} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 hover:text-[#F3D37A] whitespace-nowrap">{getOfficialLinkIcon(s.icon)}<span>{s.label}</span></a>))}</div>)}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">{officialItems.map(renderOfficialButton)}</div>
+      </section>
+
+      {/* Hero Banner */}
       <section className="relative overflow-hidden rounded-3xl border border-[#D4AF37]/35 sl-glow-card">
         <img
           src="/src/assets/images/sl_hero_emerald_gold_1797171256890.jpg"
@@ -196,31 +207,6 @@ export function HomeView({
             </div>
           </div>
 
-          {/* Official Links Section */}
-          <div className="pt-4 border-t border-emerald-500/15 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-semibold text-emerald-200/90">Official Channels & Links</h2>
-              {socialItems.length > 0 && (
-                <div className="flex items-center gap-3 text-xs text-emerald-300/80">
-                  {socialItems.map((s) => (
-                    <a
-                      key={s.id}
-                      href={safeHref(s.url)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-1.5 hover:text-[#F3D37A] transition-colors whitespace-nowrap"
-                    >
-                      {getOfficialLinkIcon(s.icon)}
-                      <span>{s.label}</span>
-                    </a>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-              {officialItems.map(renderOfficialButton)}
-            </div>
-          </div>
         </div>
       </section>
 
