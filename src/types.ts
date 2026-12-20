@@ -22,6 +22,9 @@ export interface UserProfile {
   dailyBonusLastClaimedAt: string | null;
   dailyStreak: number;
   createdAt: string;
+  accuracyPercent?: number;
+  referralCount?: number;
+  withdrawalHistory?: Array<{id:number;amount:number;status:string;methodName?:string;createdAt:string}>;
 }
 
 export interface OfficialLink {

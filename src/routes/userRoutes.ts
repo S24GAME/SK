@@ -453,8 +453,17 @@ export function createUserRouter() {
           .limit(20),
         getUserPendingEarnings(uid),
       ]);
+      const [approvedRows, rejectedRows, referralRows, wdRows] = await Promise.all([
+        db.select({ count: count() }).from(submissions).where(and(eq(submissions.userId, uid), eq(submissions.status, 'approved'))),
+        db.select({ count: count() }).from(submissions).where(and(eq(submissions.userId, uid), eq(submissions.status, 'rejected'))),
+        db.select({ count: count() }).from(referrals).where(eq(referrals.referrerUserId, uid)),
+        db.select().from(withdrawals).where(eq(withdrawals.userId, uid)).orderBy(desc(withdrawals.createdAt)).limit(10),
+      ]);
+      const approvedCount = Number(approvedRows[0]?.count || 0);
+      const rejectedCount = Number(rejectedRows[0]?.count || 0);
+      const accuracyPercent = approvedCount + rejectedCount === 0 ? 100 : Math.round((approvedCount / (approvedCount + rejectedCount)) * 100);
       res.json({
-        user: { ...req.dbUser, pendingEarnings },
+        user: { ...req.dbUser, pendingEarnings, accuracyPercent, referralCount: Number(referralRows[0]?.count || 0), withdrawalHistory: wdRows.map((w:any)=>({id:w.id,amount:Number(w.amount),status:w.status,methodName:w.methodName||w.paymentMethodName||'',createdAt:w.createdAt})) },
         notifications: userNotifications,
         scoreHistory: userScoreHistory,
       });

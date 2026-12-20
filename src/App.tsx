@@ -613,13 +613,17 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 text-xs">
-                  <div className="glass-card-subtle rounded-xl p-3">
-                    <p className="text-emerald-300/75">Honor Score</p>
-                    <p className="font-mono-num text-xl font-bold text-white mt-0.5">
-                      {user.honorScore} / 100
-                    </p>
-                  </div>
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div className="glass-card-subtle rounded-xl p-3"><p className="text-emerald-300/75">Honor Score</p><p className="font-mono-num text-xl font-bold text-white mt-0.5">{user.honorScore} / 100</p></div>
+                  <div className="glass-card-subtle rounded-xl p-3"><p className="text-emerald-300/75">Accuracy</p><p className="font-mono-num text-xl font-bold text-[#F3D37A] mt-0.5">{user.accuracyPercent ?? 100}%</p></div>
+                  <div className="glass-card-subtle rounded-xl p-3"><p className="text-emerald-300/75">Balance</p><p className="font-mono-num text-xl font-bold text-white mt-0.5">${Number(user.walletBalance).toFixed(2)}</p></div>
+                  <div className="glass-card-subtle rounded-xl p-3"><p className="text-emerald-300/75">Total Referral</p><p className="font-mono-num text-xl font-bold text-white mt-0.5">{user.referralCount ?? bootstrap?.stats.myTotalReferrals ?? 0}</p></div>
+                </div>
+                <div className="space-y-2">
+                  <p className="text-xs font-bold text-white">Withdrawal History</p>
+                  {(user.withdrawalHistory || []).length === 0 ? <p className="text-xs text-emerald-300/75">No withdrawals yet.</p> : (user.withdrawalHistory || []).map((w) => (
+                    <div key={w.id} className="glass-card-subtle rounded-xl px-3 py-2 flex items-center justify-between text-xs"><span className="text-emerald-100">{w.methodName || 'Withdrawal'} · {new Date(w.createdAt).toLocaleDateString()}</span><span className="font-mono-num text-[#F3D37A]">${Number(w.amount).toFixed(2)} · {w.status}</span></div>
+                  ))}
                 </div>
 
                 <div className="flex flex-col gap-2">
