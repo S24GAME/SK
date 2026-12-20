@@ -850,22 +850,23 @@ export function createUserRouter() {
         }
 
         if (aiResult.decision === 'rejected') {
-          await adjustUserScore({
-            userId: req.dbUser!.id,
-            scoreType: 'honor',
-            delta: dupHashRows.length > 0 ? -10 : -5,
-            reason: `Submission #${createdSub.id} rejected by AI: ${aiResult.reason.slice(0, 120)}`,
-          });
-          await adjustUserScore({
-            userId: req.dbUser!.id,
-            scoreType: 'trust',
-            delta: -3,
-            reason: `Rejected task proof #${createdSub.id}`,
-          });
+          // Fake/manipulated/duplicate proof: Honor -10, Trust -10 (recorded
+          // in score history). Plain rejection: Honor -2, Trust -1.
+          const fakeProof =
+            dupHashRows.length > 0 ||
+            aiResult.checks.manipulationDetected ||
+            aiResult.checks.fraudRiskLevel === 'high';
+          const honorDelta = fakeProof ? -10 : -2;
+          const trustDelta = fakeProof ? -10 : -1;
+          const penaltyReason = fakeProof
+            ? `Fake proof detected on submission #${createdSub.id}: ${aiResult.reason.slice(0, 120)}`
+            : `Submission #${createdSub.id} rejected by AI: ${aiResult.reason.slice(0, 120)}`;
+          await adjustUserScore({ userId: req.dbUser!.id, scoreType: 'honor', delta: honorDelta, reason: penaltyReason });
+          await adjustUserScore({ userId: req.dbUser!.id, scoreType: 'trust', delta: trustDelta, reason: penaltyReason });
           await db.insert(notifications).values({
             userId: req.dbUser!.id,
-            title: 'Task Proof Rejected',
-            body: aiResult.reason,
+            title: fakeProof ? '⚠️ Fake Proof Detected — Honor -10' : 'Task Proof Rejected',
+            body: `${aiResult.reason} Honor ${honorDelta}.`,
             type: 'warning',
           });
         } else {

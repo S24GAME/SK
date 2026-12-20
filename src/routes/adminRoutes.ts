@@ -27,6 +27,7 @@ import {
 } from '../db/seed.ts';
 import { ROLES, type AppRole } from '../lib/rbac.ts';
 import { adjustUserScore, creditApprovedSubmission } from '../lib/wallet.ts';
+import { generateTasksWithAI } from '../lib/gemini.ts';
 import {
   requireAdminPanel,
   requireAuth,
@@ -728,6 +729,56 @@ export function createAdminRouter() {
     } catch (error) {
       console.error('Bulk import error:', error);
       res.status(500).json({ error: 'Bulk import failed.' });
+    }
+  });
+
+
+  // AI task generator: admin prompt -> Gemini creates video-making tasks, auto-added.
+  router.post('/tasks/ai-generate', requirePermission('tasks:manage'), async (req: AuthRequest, res) => {
+    try {
+      const { prompt, count, platform, category, reward, totalSlots } = req.body as {
+        prompt?: string; count?: number; platform?: string; category?: string;
+        reward?: number; totalSlots?: number;
+      };
+      if (!prompt || !String(prompt).trim()) {
+        res.status(400).json({ error: 'Prompt/topic is required.' });
+        return;
+      }
+      if (!process.env['GEMINI_API_KEY']) {
+        res.status(400).json({ error: 'GEMINI_API_KEY is not set in Render Environment. Add it, then try again.' });
+        return;
+      }
+      const rewardNum = Number(reward ?? 0.5);
+      if (!Number.isFinite(rewardNum) || rewardNum < 0.01) {
+        res.status(400).json({ error: 'Reward must be at least $0.01 USD.' });
+        return;
+      }
+      const slots = Math.max(1, Math.floor(Number(totalSlots ?? 100)));
+      const generated = await generateTasksWithAI({
+        prompt: String(prompt).trim().slice(0, 2000),
+        count: Number(count ?? 10),
+        platform: platform || 'TikTok',
+        category: category || 'Video Creation',
+        reward: rewardNum,
+        totalSlots: slots,
+      });
+      if (generated.length === 0) {
+        res.status(400).json({ error: 'AI returned no tasks. Try a clearer prompt.' });
+        return;
+      }
+      const inserted = await db.insert(tasks).values(generated.map((t) => ({
+        title: t.title, description: t.description, instructions: t.instructions,
+        platform: t.platform, taskType: t.taskType, targetHandle: t.targetHandle,
+        category: t.category, reward: t.reward, estimatedTime: t.estimatedTime,
+        difficulty: 'Easy', targetUrl: t.targetUrl, proofType: 'screenshot',
+        isAiVerified: true, isFeatured: false, totalSlots: t.totalSlots,
+        remainingSlots: t.totalSlots, status: 'active', country: 'Global', language: 'English',
+      }))).returning();
+      await logAdminAction(req, 'AI_GENERATE_TASKS', 'task', 0, { created: inserted.length, prompt: String(prompt).slice(0, 200) });
+      res.json({ created: inserted.length, tasks: inserted });
+    } catch (error) {
+      console.error('AI generate tasks error:', error);
+      res.status(500).json({ error: error instanceof Error ? error.message : 'AI task generation failed.' });
     }
   });
 

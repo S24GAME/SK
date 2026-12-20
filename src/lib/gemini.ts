@@ -107,7 +107,7 @@ Decision rules:
   }
 
   const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+    model: process.env['GEMINI_MODEL'] || 'gemini-2.0-flash',
     contents: { parts },
     config: {
       thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
@@ -192,7 +192,7 @@ Decision rules:
 export async function runSearchGroundedVerification(queryText: string) {
   const ai = getAiClient();
   const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+    model: process.env['GEMINI_MODEL'] || 'gemini-2.0-flash',
     contents: `You are an analyst for SL Global Tasks. Verify and answer accurately with current web facts: ${queryText}`,
     config: {
       tools: [{ googleSearch: {} }],
@@ -233,7 +233,7 @@ export async function runMapsGroundedDiscovery(
   }
 
   const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+    model: process.env['GEMINI_MODEL'] || 'gemini-2.0-flash',
     contents: `You are a location-aware campaign assistant for SL Global Tasks. Find real places and local business review opportunities for: ${queryText}`,
     config,
   });
@@ -271,7 +271,7 @@ export async function runMapsGroundedDiscovery(
 export async function runHighThinkingAnalysis(promptText: string) {
   const ai = getAiClient();
   const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+    model: process.env['GEMINI_MODEL'] || 'gemini-2.0-flash',
     contents: promptText,
     config: {
       systemInstruction:
@@ -282,4 +282,61 @@ export async function runHighThinkingAnalysis(promptText: string) {
   return {
     analysis: response.text || '',
   };
+}
+
+export interface GeneratedTask {
+  title: string;
+  description: string;
+  instructions: string;
+  platform: string;
+  taskType: string;
+  category: string;
+  targetUrl: string;
+  targetHandle: string;
+  reward: number;
+  totalSlots: number;
+  estimatedTime: string;
+}
+
+/** Admin AI task generator: prompt/topic -> video-making tasks. */
+export async function generateTasksWithAI(params: {
+  prompt: string;
+  count: number;
+  platform: string;
+  category: string;
+  reward: number;
+  totalSlots: number;
+}): Promise<GeneratedTask[]> {
+  const ai = getAiClient(); // throws clear GEMINI_API_KEY message if unset
+  const count = Math.max(1, Math.min(50, Math.floor(params.count) || 10));
+  const promptText = `You create micro-tasks for SL Global Tasks, a Telegram earning app.
+Admin prompt/topic: ${params.prompt}
+
+Create exactly ${count} video-making tasks based on this topic.
+Each task asks a user to create and post a short video (e.g. TikTok/Reels/Shorts) about the topic, then submit the video link + screenshot as proof.
+Platform: ${params.platform}. Category: ${params.category}.
+Vary the angle/hook per task so they are not duplicates. Keep titles short and clear.
+targetUrl must be a valid https URL for the platform (e.g. https://www.tiktok.com/ or the topic link if given in the prompt).
+Return ONLY a JSON array of objects with keys: title, description, instructions, taskType, targetUrl, targetHandle, estimatedTime.`;
+  const response = await ai.models.generateContent({
+    model: process.env['GEMINI_MODEL'] || 'gemini-2.0-flash',
+    contents: promptText,
+    config: { responseMimeType: 'application/json' },
+  });
+  const raw = (response.text ?? '[]').trim().replace(/^```json\s*|\s*```$/g, '');
+  const parsed = JSON.parse(raw) as Array<Record<string, unknown>>;
+  if (!Array.isArray(parsed)) throw new Error('AI returned no tasks. Try a clearer prompt.');
+  return parsed.slice(0, count).map((t) => ({
+    title: String(t.title || `${params.platform} video task`).slice(0, 140),
+    description: String(t.description || 'Create a short video on the topic and submit proof.').slice(0, 2000),
+    instructions: String(t.instructions || t.description || 'Create the video, post it publicly, submit link + screenshot.').slice(0, 2000),
+    platform: params.platform,
+    taskType: String(t.taskType || 'Create Video').slice(0, 60),
+    category: params.category,
+    targetUrl: /^https?:\/\//i.test(String(t.targetUrl || '')) ? String(t.targetUrl) : 'https://www.tiktok.com/',
+    targetHandle: String(t.targetHandle || '').slice(0, 80),
+    reward: params.reward,
+    totalSlots: params.totalSlots,
+    estimatedTime: String(t.estimatedTime || '10 min').slice(0, 30),
+  }));
 }

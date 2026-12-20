@@ -199,10 +199,10 @@ export function WalletView({ user, onRequireAuth, onRefresh }: WalletViewProps) 
   const wdNet = Math.max(0, wdNumeric - wdFee);
 
   const level =
-    user.trustScore >= 90 ? '👑 Diamond' :
-    user.trustScore >= 75 ? '💎 Platinum' :
-    user.trustScore >= 50 ? '🥇 Gold' :
-    user.trustScore >= 25 ? '🥈 Silver' : '🥉 Bronze';
+    user.honorScore >= 90 ? '👑 Diamond' :
+    user.honorScore >= 75 ? '💎 Platinum' :
+    user.honorScore >= 50 ? '🥇 Gold' :
+    user.honorScore >= 25 ? '🥈 Silver' : '🥉 Bronze';
 
   return (
     <div className="space-y-6">
@@ -243,7 +243,7 @@ export function WalletView({ user, onRequireAuth, onRefresh }: WalletViewProps) 
             <div className="text-right shrink-0">
               <p className="text-[10px] tracking-widest text-emerald-200/60">LEVEL</p>
               <p className="text-sm font-bold text-[#F3D37A]">{level}</p>
-              <p className="text-[11px] text-emerald-200/70">Honor {user.honorScore} · Trust {user.trustScore}</p>
+              <p className="text-[11px] text-emerald-200/70">Honor {user.honorScore}</p>
             </div>
           </div>
         </div>

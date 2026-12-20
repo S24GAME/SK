@@ -612,17 +612,11 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className="grid grid-cols-1 gap-3 text-xs">
                   <div className="glass-card-subtle rounded-xl p-3">
                     <p className="text-emerald-300/75">Honor Score</p>
                     <p className="font-mono-num text-xl font-bold text-white mt-0.5">
                       {user.honorScore} / 100
-                    </p>
-                  </div>
-                  <div className="glass-card-subtle rounded-xl p-3">
-                    <p className="text-emerald-300/75">Trust Score</p>
-                    <p className="font-mono-num text-xl font-bold text-white mt-0.5">
-                      {user.trustScore} / 100
                     </p>
                   </div>
                 </div>

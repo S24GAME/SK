@@ -259,11 +259,6 @@ export function HomeView({
               Honor Score:{' '}
               <strong className="font-mono-num text-white">{user ? user.honorScore : 100}</strong>
             </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              Trust Score:{' '}
-              <strong className="font-mono-num text-white">{user ? user.trustScore : 50}</strong>
-            </span>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">

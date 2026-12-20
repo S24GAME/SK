@@ -211,6 +211,10 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
   const [bulkRows, setBulkRows] = useState<Array<Record<string, string>>>([]);
   const [bulkResult, setBulkResult] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiCount, setAiCount] = useState('10');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiResult, setAiResult] = useState('');
 
   const [newCatName, setNewCatName] = useState('');
   const [newCatDesc, setNewCatDesc] = useState('');
@@ -541,7 +545,7 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
         </div>
       )}
 
-      {/* Users, Roles & Honor/Trust Score Manager */}
+      {/* Users, Roles & Honor Score Manager */}
       {section === 'users' && (
         <div className="space-y-4">
           <div className="glass-panel rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center gap-3">
@@ -569,7 +573,7 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                     </p>
                     <p className="text-xs text-emerald-300/80 font-mono-num mt-0.5">
                       Balance: ${Number(u.walletBalance).toFixed(2)} · Honor: {u.honorScore} ·
-                      Trust: {u.trustScore} · {u.isSuspended ? 'SUSPENDED' : 'Active'}
+                      {u.isSuspended ? 'SUSPENDED' : 'Active'}
                     </p>
                   </div>
 
@@ -754,7 +758,7 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
               </div>
               {reportsData.fraudAlerts.suspiciousUsers.length === 0 ? (
                 <p className="text-xs text-emerald-300/75 py-4">
-                  No accounts below Honor 75 or Trust 40.
+                  No accounts below Honor 75.
                 </p>
               ) : (
                 <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
@@ -771,7 +775,7 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                           </span>
                         </p>
                         <p className="font-mono-num text-[11px] text-amber-200/90">
-                          Honor {u.honorScore} · Trust {u.trustScore} · Balance $
+                          Honor {u.honorScore} · Balance $
                           {Number(u.walletBalance).toFixed(2)} ·{' '}
                           {u.isSuspended ? 'SUSPENDED' : 'Active'}
                         </p>
@@ -1002,6 +1006,49 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
             </button>
           </div>
 
+
+
+          {/* AI Task Generator */}
+          <div className="glass-panel rounded-2xl p-5 space-y-4">
+            <h2 className="text-sm font-bold text-white">🤖 AI Task Generator (Video Tasks)</h2>
+            <p className="text-xs text-emerald-300/75">
+              Prompt/topic দাও — AI automatically video-making tasks তৈরি করে add করে দিবে।
+              Platform, reward আর slots উপরের form থেকে নিবে। GEMINI_API_KEY Render Environment-এ থাকতে হবে।
+            </p>
+            <textarea value={aiPrompt} rows={3} onChange={(e) => setAiPrompt(e.target.value)}
+              placeholder="e.g. SL Global Tasks promotion video — earn money online from phone, Bangla voiceover, 30 seconds"
+              className="w-full px-3 py-2 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white" />
+            <div className="flex flex-wrap items-center gap-2">
+              <input type="number" min="1" max="50" value={aiCount} onChange={(e) => setAiCount(e.target.value)}
+                className="w-24 min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-xs text-white font-mono-num" />
+              <span className="text-xs text-emerald-300/75">tasks · {newTaskPlatform} · ${newTaskReward} · {newTaskSlots} slots</span>
+              <button type="button" disabled={aiBusy || !aiPrompt.trim()}
+                onClick={async () => {
+                  setAiBusy(true); setAiResult(''); setError('');
+                  try {
+                    const res = await authFetch('/api/admin/tasks/ai-generate', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        prompt: aiPrompt, count: Number(aiCount) || 10,
+                        platform: newTaskPlatform, category: newTaskCategory,
+                        reward: Number(newTaskReward), totalSlots: Number(newTaskSlots),
+                      }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) throw new Error(data.error || 'AI generation failed.');
+                    setAiResult(`✅ AI created & added ${data.created} video tasks`);
+                    await loadSection('tasks');
+                    onRefreshBootstrap();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'AI generation failed.');
+                  } finally { setAiBusy(false); }
+                }}
+                className="min-h-[42px] px-4 rounded-xl gold-gradient-btn text-xs font-semibold disabled:opacity-50">
+                {aiBusy ? 'AI generating…' : '✨ Generate & Add Tasks'}
+              </button>
+            </div>
+            {aiResult && <p className="text-xs font-semibold text-emerald-300">{aiResult}</p>}
+          </div>
 
           {/* Bulk Import */}
           <div className="glass-panel rounded-2xl p-5 space-y-4">
