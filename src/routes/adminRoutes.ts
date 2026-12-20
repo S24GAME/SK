@@ -1517,6 +1517,7 @@ export function createAdminRouter() {
           res.status(400).json({ error: 'Name, type, and deposit address are required.' });
           return;
         }
+        const settings = await getPlatformSettings();
         const [created] = await db
           .insert(paymentMethods)
           .values({
@@ -1526,9 +1527,9 @@ export function createAdminRouter() {
             accountName: body.accountName || 'SL Global Treasury',
             qrCodeUrl: body.qrCodeUrl || '',
             instructions: body.instructions || '',
-            minDeposit: Number(body.minDeposit ?? 5),
-            minWithdraw: Number(body.minWithdraw ?? 10),
-            feePercent: Number(body.feePercent ?? 1.5),
+            minDeposit: Number(body.minDeposit ?? settings.minDepositAmount ?? 5),
+            minWithdraw: Number(body.minWithdraw ?? settings.minWithdrawAmount ?? 10),
+            feePercent: Number(body.feePercent ?? settings.withdrawFeePercent ?? 1.5),
             isEnabled: body.isEnabled ?? true,
             supportsDeposit: body.supportsDeposit ?? true,
             supportsWithdraw: body.supportsWithdraw ?? true,
@@ -1747,45 +1748,33 @@ export function createAdminRouter() {
     try {
       const current = await getPlatformSettings();
       const incoming = req.body as Partial<typeof DEFAULT_SETTINGS>;
+      const num = (v: unknown, min: number, max: number, fallback: number) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+      };
       const merged = {
         ...current,
-        ...(incoming.minHonorScoreForWithdraw !== undefined
-          ? { minHonorScoreForWithdraw: Number(incoming.minHonorScoreForWithdraw) }
-          : {}),
-        ...(incoming.minHonorScoreForAutoApprove !== undefined
-          ? { minHonorScoreForAutoApprove: Number(incoming.minHonorScoreForAutoApprove) }
-          : {}),
-        ...(incoming.autoApproveConfidenceThreshold !== undefined
-          ? { autoApproveConfidenceThreshold: Number(incoming.autoApproveConfidenceThreshold) }
-          : {}),
-        ...(incoming.referralRewardAmount !== undefined
-          ? { referralRewardAmount: Number(incoming.referralRewardAmount) }
-          : {}),
-        ...(incoming.dailyBonusAmount !== undefined
-          ? { dailyBonusAmount: Number(incoming.dailyBonusAmount) }
-          : {}),
-        ...(incoming.leaderboardPrizeFirst !== undefined
-          ? { leaderboardPrizeFirst: Math.max(0, Number(incoming.leaderboardPrizeFirst) || 0) }
-          : {}),
-        ...(incoming.leaderboardPrizeSecond !== undefined
-          ? { leaderboardPrizeSecond: Math.max(0, Number(incoming.leaderboardPrizeSecond) || 0) }
-          : {}),
-        ...(incoming.leaderboardPrizeThird !== undefined
-          ? { leaderboardPrizeThird: Math.max(0, Number(incoming.leaderboardPrizeThird) || 0) }
-          : {}),
-        ...(incoming.requireOfficialChannelForReferral !== undefined
-          ? {
-              requireOfficialChannelForReferral: Boolean(
-                incoming.requireOfficialChannelForReferral,
-              ),
-            }
-          : {}),
-        ...(incoming.continueDelaySeconds !== undefined
-          ? { continueDelaySeconds: Number(incoming.continueDelaySeconds) }
-          : {}),
-        ...(incoming.requireAdminApprovalForJobs !== undefined
-          ? { requireAdminApprovalForJobs: Boolean(incoming.requireAdminApprovalForJobs) }
-          : {}),
+        ...(incoming.minHonorScoreForWithdraw !== undefined ? { minHonorScoreForWithdraw: num(incoming.minHonorScoreForWithdraw, 0, 100, current.minHonorScoreForWithdraw) } : {}),
+        ...(incoming.minHonorScoreForAutoApprove !== undefined ? { minHonorScoreForAutoApprove: num(incoming.minHonorScoreForAutoApprove, 0, 100, current.minHonorScoreForAutoApprove) } : {}),
+        ...(incoming.autoApproveConfidenceThreshold !== undefined ? { autoApproveConfidenceThreshold: num(incoming.autoApproveConfidenceThreshold, 0, 100, current.autoApproveConfidenceThreshold) } : {}),
+        ...(incoming.referralRewardAmount !== undefined ? { referralRewardAmount: num(incoming.referralRewardAmount, 0, 100000, current.referralRewardAmount) } : {}),
+        ...(incoming.dailyBonusAmount !== undefined ? { dailyBonusAmount: num(incoming.dailyBonusAmount, 0, 100000, current.dailyBonusAmount) } : {}),
+        ...(incoming.leaderboardPrizeFirst !== undefined ? { leaderboardPrizeFirst: num(incoming.leaderboardPrizeFirst, 0, 1000000, current.leaderboardPrizeFirst) } : {}),
+        ...(incoming.leaderboardPrizeSecond !== undefined ? { leaderboardPrizeSecond: num(incoming.leaderboardPrizeSecond, 0, 1000000, current.leaderboardPrizeSecond) } : {}),
+        ...(incoming.leaderboardPrizeThird !== undefined ? { leaderboardPrizeThird: num(incoming.leaderboardPrizeThird, 0, 1000000, current.leaderboardPrizeThird) } : {}),
+        ...(incoming.minWithdrawAmount !== undefined ? { minWithdrawAmount: num(incoming.minWithdrawAmount, 0, 1000000, current.minWithdrawAmount ?? 0) } : {}),
+        ...(incoming.minDepositAmount !== undefined ? { minDepositAmount: num(incoming.minDepositAmount, 0, 1000000, current.minDepositAmount ?? 0) } : {}),
+        ...(incoming.useGlobalWithdrawFee !== undefined ? { useGlobalWithdrawFee: Boolean(incoming.useGlobalWithdrawFee) } : {}),
+        ...(incoming.withdrawFeePercent !== undefined ? { withdrawFeePercent: num(incoming.withdrawFeePercent, 0, 100, current.withdrawFeePercent ?? 1.5) } : {}),
+        ...(incoming.minTaskReward !== undefined ? { minTaskReward: num(incoming.minTaskReward, 0, 100000, current.minTaskReward ?? 0.05) } : {}),
+        ...(incoming.defaultTaskReward !== undefined ? { defaultTaskReward: num(incoming.defaultTaskReward, 0, 100000, current.defaultTaskReward ?? 0.1) } : {}),
+        ...(incoming.maxTaskSlots !== undefined ? { maxTaskSlots: Math.floor(num(incoming.maxTaskSlots, 1, 1000000, current.maxTaskSlots ?? 10000)) } : {}),
+        ...(incoming.signupBonusAmount !== undefined ? { signupBonusAmount: num(incoming.signupBonusAmount, 0, 100000, current.signupBonusAmount ?? 0) } : {}),
+        ...(incoming.requireOfficialChannelForReferral !== undefined ? { requireOfficialChannelForReferral: Boolean(incoming.requireOfficialChannelForReferral) } : {}),
+        ...(incoming.continueDelaySeconds !== undefined ? { continueDelaySeconds: num(incoming.continueDelaySeconds, 0, 3600, current.continueDelaySeconds) } : {}),
+        ...(incoming.requireAdminApprovalForJobs !== undefined ? { requireAdminApprovalForJobs: Boolean(incoming.requireAdminApprovalForJobs) } : {}),
+        ...(incoming.maintenanceMode !== undefined ? { maintenanceMode: Boolean(incoming.maintenanceMode) } : {}),
+        ...(incoming.platformName !== undefined ? { platformName: String(incoming.platformName).slice(0, 80) || current.platformName } : {}),
       };
 
       await db

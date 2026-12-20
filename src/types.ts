@@ -219,6 +219,14 @@ export interface BootstrapPayload {
     leaderboardPrizeFirst?: number;
     leaderboardPrizeSecond?: number;
     leaderboardPrizeThird?: number;
+    minWithdrawAmount?: number;
+    minDepositAmount?: number;
+    useGlobalWithdrawFee?: boolean;
+    withdrawFeePercent?: number;
+    minTaskReward?: number;
+    defaultTaskReward?: number;
+    maxTaskSlots?: number;
+    signupBonusAmount?: number;
     requireOfficialChannelForReferral: boolean;
     continueDelaySeconds: number;
     platformName: string;

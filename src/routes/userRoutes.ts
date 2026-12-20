@@ -286,6 +286,14 @@ export function createUserRouter() {
           leaderboardPrizeFirst: settings.leaderboardPrizeFirst ?? 5,
           leaderboardPrizeSecond: settings.leaderboardPrizeSecond ?? 3,
           leaderboardPrizeThird: settings.leaderboardPrizeThird ?? 1,
+          minWithdrawAmount: settings.minWithdrawAmount ?? 0,
+          minDepositAmount: settings.minDepositAmount ?? 0,
+          useGlobalWithdrawFee: settings.useGlobalWithdrawFee ?? false,
+          withdrawFeePercent: settings.withdrawFeePercent ?? 1.5,
+          minTaskReward: settings.minTaskReward ?? 0.05,
+          defaultTaskReward: settings.defaultTaskReward ?? 0.1,
+          maxTaskSlots: settings.maxTaskSlots ?? 10000,
+          signupBonusAmount: settings.signupBonusAmount ?? 0,
           requireOfficialChannelForReferral: settings.requireOfficialChannelForReferral,
           continueDelaySeconds: settings.continueDelaySeconds,
           platformName: settings.platformName,
@@ -388,6 +396,7 @@ export function createUserRouter() {
 
       let userRecord = existing[0];
       if (!userRecord) {
+        const signupSettings = await getPlatformSettings();
         const uid = `tg_${tgId}`;
         const [inserted] = await db
           .insert(users)
@@ -402,6 +411,7 @@ export function createUserRouter() {
             referralCode: generateReferralCode(uid),
             honorScore: 100,
             trustScore: 50,
+            walletBalance: Math.max(0, Number(signupSettings.signupBonusAmount) || 0),
           })
           .returning();
         userRecord = inserted;
@@ -1023,16 +1033,18 @@ export function createUserRouter() {
         res.status(400).json({ error: 'Target URL must start with http:// or https://.' });
         return;
       }
-      if (!Number.isFinite(reward) || reward < 0.05) {
-        res.status(400).json({ error: 'Minimum reward per worker is $0.05 USD.' });
+      const settings = await getPlatformSettings();
+      const minReward = Math.max(0, Number(settings.minTaskReward ?? 0.05));
+      if (!Number.isFinite(reward) || reward < minReward) {
+        res.status(400).json({ error: `Minimum reward per worker is $${minReward.toFixed(2)} USD.` });
         return;
       }
-      if (!Number.isInteger(slots) || slots < 1 || slots > 10000) {
-        res.status(400).json({ error: 'Total workers must be between 1 and 10,000.' });
+      const maxSlots = Math.max(1, Math.floor(Number(settings.maxTaskSlots ?? 10000)));
+      if (!Number.isInteger(slots) || slots < 1 || slots > maxSlots) {
+        res.status(400).json({ error: `Total workers must be between 1 and ${maxSlots.toLocaleString()}.` });
         return;
       }
 
-      const settings = await getPlatformSettings();
       const publishStatus = settings.requireAdminApprovalForJobs ? 'pending_approval' : 'active';
       const totalBudget = Number((reward * slots).toFixed(4));
 
@@ -1349,7 +1361,17 @@ export function createUserRouter() {
         .from(paymentMethods)
         .where(eq(paymentMethods.isEnabled, true))
         .orderBy(paymentMethods.id);
-      res.json({ paymentMethods: methods });
+      const settings = await getPlatformSettings();
+      res.json({
+        paymentMethods: methods.map((m) => ({
+          ...m,
+          minDeposit: Math.max(m.minDeposit, Number(settings.minDepositAmount) || 0),
+          minWithdraw: Math.max(m.minWithdraw, Number(settings.minWithdrawAmount) || 0),
+          feePercent: settings.useGlobalWithdrawFee
+            ? Math.max(0, Number(settings.withdrawFeePercent) || 0)
+            : m.feePercent,
+        })),
+      });
     } catch (error) {
       console.error('Load payment methods error:', error);
       res.status(500).json({ error: 'Failed to load payment methods.' });
@@ -1420,9 +1442,11 @@ export function createUserRouter() {
         res.status(400).json({ error: 'Selected payment method is unavailable for deposits.' });
         return;
       }
-      if (!Number.isFinite(depAmount) || depAmount < method.minDeposit) {
+      const depSettings = await getPlatformSettings();
+      const effectiveMinDeposit = Math.max(method.minDeposit, Number(depSettings.minDepositAmount) || 0);
+      if (!Number.isFinite(depAmount) || depAmount < effectiveMinDeposit) {
         res.status(400).json({
-          error: `Minimum deposit for ${method.name} is $${method.minDeposit.toFixed(2)}.`,
+          error: `Minimum deposit for ${method.name} is $${effectiveMinDeposit.toFixed(2)}.`,
         });
         return;
       }
@@ -1489,14 +1513,18 @@ export function createUserRouter() {
         res.status(400).json({ error: 'Selected payment method is unavailable for withdrawals.' });
         return;
       }
-      if (!Number.isFinite(wdAmount) || wdAmount < method.minWithdraw) {
+      const effectiveMinWithdraw = Math.max(method.minWithdraw, Number(settings.minWithdrawAmount) || 0);
+      if (!Number.isFinite(wdAmount) || wdAmount < effectiveMinWithdraw) {
         res.status(400).json({
-          error: `Minimum withdrawal for ${method.name} is $${method.minWithdraw.toFixed(2)}.`,
+          error: `Minimum withdrawal for ${method.name} is $${effectiveMinWithdraw.toFixed(2)}.`,
         });
         return;
       }
 
-      const feeAmount = Number(((wdAmount * method.feePercent) / 100).toFixed(4));
+      const effectiveFeePercent = settings.useGlobalWithdrawFee
+        ? Math.max(0, Number(settings.withdrawFeePercent) || 0)
+        : method.feePercent;
+      const feeAmount = Number(((wdAmount * effectiveFeePercent) / 100).toFixed(4));
       const netAmount = Number((wdAmount - feeAmount).toFixed(4));
 
       const created = await db.transaction(async (tx) => {

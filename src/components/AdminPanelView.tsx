@@ -1890,6 +1890,15 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                     </button>
                   </div>
                 </div>
+                <div className="grid grid-cols-3 gap-2 text-[11px]">
+                  {([['minDeposit','Min Deposit ($)'],['minWithdraw','Min Withdraw ($)'],['feePercent','Fee (%)']] as const).map(([key,label]) => (
+                    <div key={key}>
+                      <label className="block text-emerald-200 mb-1">{label}</label>
+                      <input type="number" step="0.1" min="0" value={Number(m[key] ?? 0)} onChange={(e) => setMethodsList((list) => list.map((x) => x.id === m.id ? { ...x, [key]: Number(e.target.value) } : x))} className="w-full min-h-[36px] px-2 rounded-lg bg-[#06130E] border border-emerald-500/20 text-white font-mono-num" />
+                    </div>
+                  ))}
+                </div>
+                <button type="button" onClick={() => adminMutation(`/api/admin/payment-methods/${m.id}`, 'PATCH', { minDeposit: m.minDeposit, minWithdraw: m.minWithdraw, feePercent: m.feePercent }, `${m.name} prices saved!`)} className="min-h-[34px] px-3 rounded-lg gold-gradient-btn text-xs font-semibold">Save Prices</button>
               </div>
             ))}
           </div>
@@ -2013,125 +2022,51 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
       {/* Settings */}
       {section === 'settings' && (
         <div className="glass-panel rounded-2xl p-5 space-y-4">
-          <h2 className="text-sm font-bold text-white">Platform Thresholds & Security Rules</h2>
+          <h2 className="text-sm font-bold text-white">All Prices, Prizes, Rewards & Rules</h2>
+          <p className="text-xs text-emerald-200/70">Admin can adjust everything here. Save করলেই live app-এ apply হবে। Global min withdraw/deposit payment-method min-এর সাথে max হিসেবে কাজ করে।</p>
+          <div>
+            <label className="block text-xs text-emerald-200 mb-1">Platform Name</label>
+            <input type="text" value={String(settings['platformName'] ?? 'SL Global Tasks')} onChange={(e) => setSettings((x) => ({ ...x, platformName: e.target.value }))} className="w-full min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-white text-xs" />
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-            <div>
-              <label className="block text-emerald-200 mb-1">Min Honor Score for Withdrawal</label>
-              <input
-                type="number"
-                value={Number(settings['minHonorScoreForWithdraw'] ?? 60)}
-                onChange={(e) =>
-                  setSettings((s) => ({ ...s, minHonorScoreForWithdraw: Number(e.target.value) }))
-                }
-                className="w-full min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-white font-mono-num"
-              />
-            </div>
-            <div>
-              <label className="block text-emerald-200 mb-1">
-                Min Honor Score for Auto-Approval
-              </label>
-              <input
-                type="number"
-                value={Number(settings['minHonorScoreForAutoApprove'] ?? 70)}
-                onChange={(e) =>
-                  setSettings((s) => ({
-                    ...s,
-                    minHonorScoreForAutoApprove: Number(e.target.value),
-                  }))
-                }
-                className="w-full min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-white font-mono-num"
-              />
-            </div>
-            <div>
-              <label className="block text-emerald-200 mb-1">
-                AI Auto-Approve Confidence (%)
-              </label>
-              <input
-                type="number"
-                value={Number(settings['autoApproveConfidenceThreshold'] ?? 80)}
-                onChange={(e) =>
-                  setSettings((s) => ({
-                    ...s,
-                    autoApproveConfidenceThreshold: Number(e.target.value),
-                  }))
-                }
-                className="w-full min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-white font-mono-num"
-              />
-            </div>
-            <div>
-              <label className="block text-emerald-200 mb-1">Referral Reward ($)</label>
-              <input
-                type="number"
-                step="0.1"
-                value={Number(settings['referralRewardAmount'] ?? 1.5)}
-                onChange={(e) =>
-                  setSettings((s) => ({ ...s, referralRewardAmount: Number(e.target.value) }))
-                }
-                className="w-full min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-white font-mono-num"
-              />
-            </div>
-            <div>
-              <label className="block text-emerald-200 mb-1">Daily Bonus ($)</label>
-              <input
-                type="number"
-                step="0.05"
-                value={Number(settings['dailyBonusAmount'] ?? 0.35)}
-                onChange={(e) =>
-                  setSettings((s) => ({ ...s, dailyBonusAmount: Number(e.target.value) }))
-                }
-                className="w-full min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-white font-mono-num"
-              />
-            </div>
             {([
-              ['leaderboardPrizeFirst', 'Leaderboard 1st Prize ($)', 5],
-              ['leaderboardPrizeSecond', 'Leaderboard 2nd Prize ($)', 3],
-              ['leaderboardPrizeThird', 'Leaderboard 3rd Prize ($)', 1],
-            ] as const).map(([key, label, fallback]) => (
+              ['dailyBonusAmount', 'Daily Bonus ($)', 0.35, '0.01'],
+              ['referralRewardAmount', 'Referral Reward ($)', 1.5, '0.01'],
+              ['signupBonusAmount', 'Signup Bonus ($)', 0, '0.01'],
+              ['leaderboardPrizeFirst', 'Leaderboard 1st Prize ($)', 5, '0.5'],
+              ['leaderboardPrizeSecond', 'Leaderboard 2nd Prize ($)', 3, '0.5'],
+              ['leaderboardPrizeThird', 'Leaderboard 3rd Prize ($)', 1, '0.5'],
+              ['minWithdrawAmount', 'Global Min Withdraw ($)', 0, '0.5'],
+              ['minDepositAmount', 'Global Min Deposit ($)', 0, '0.5'],
+              ['withdrawFeePercent', 'Global Withdraw Fee (%)', 1.5, '0.1'],
+              ['minTaskReward', 'Min Task Reward / Worker ($)', 0.05, '0.01'],
+              ['defaultTaskReward', 'Default Task Reward ($)', 0.1, '0.01'],
+              ['maxTaskSlots', 'Max Task Slots', 10000, '1'],
+              ['minHonorScoreForWithdraw', 'Min Honor for Withdrawal', 60, '1'],
+              ['minHonorScoreForAutoApprove', 'Min Honor for Auto-Approval', 70, '1'],
+              ['autoApproveConfidenceThreshold', 'AI Auto-Approve Confidence (%)', 80, '1'],
+              ['continueDelaySeconds', 'Continue Delay (seconds)', 5, '1'],
+            ] as const).map(([key, label, fallback, step]) => (
               <div key={key}>
                 <label className="block text-emerald-200 mb-1">{label}</label>
-                <input type="number" step="0.5" min="0" value={Number(settings[key] ?? fallback)} onChange={(e) => setSettings((s) => ({ ...s, [key]: Number(e.target.value) }))} className="w-full min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-white font-mono-num" />
+                <input type="number" step={step} min="0" value={Number(settings[key] ?? fallback)} onChange={(e) => setSettings((x) => ({ ...x, [key]: Number(e.target.value) }))} className="w-full min-h-[40px] px-3 rounded-xl bg-[#06130E] border border-emerald-500/20 text-white font-mono-num" />
               </div>
             ))}
-            <div className="flex items-end">
-              <label className="flex items-center gap-2 min-h-[40px] cursor-pointer text-emerald-100">
-                <input
-                  type="checkbox"
-                  checked={Boolean(settings['requireOfficialChannelForReferral'])}
-                  onChange={(e) =>
-                    setSettings((s) => ({
-                      ...s,
-                      requireOfficialChannelForReferral: e.target.checked,
-                    }))
-                  }
-                />
-                <span>Require Official Channel for Referral</span>
-              </label>
-            </div>
-            <div className="flex items-end">
-              <label className="flex items-center gap-2 min-h-[40px] cursor-pointer text-emerald-100">
-                <input
-                  type="checkbox"
-                  checked={Boolean(settings['requireAdminApprovalForJobs'])}
-                  onChange={(e) =>
-                    setSettings((s) => ({
-                      ...s,
-                      requireAdminApprovalForJobs: e.target.checked,
-                    }))
-                  }
-                />
-                <span>Require Admin Approval for User-Posted Tasks</span>
-              </label>
-            </div>
+            {([
+              ['useGlobalWithdrawFee', 'Use Global Withdraw Fee (all methods)'],
+              ['requireOfficialChannelForReferral', 'Require Official Channel for Referral'],
+              ['requireAdminApprovalForJobs', 'Require Admin Approval for User Tasks'],
+              ['maintenanceMode', 'Maintenance Mode'],
+            ] as const).map(([key, label]) => (
+              <div key={key} className="flex items-end">
+                <label className="flex items-center gap-2 min-h-[40px] cursor-pointer text-emerald-100">
+                  <input type="checkbox" checked={Boolean(settings[key])} onChange={(e) => setSettings((x) => ({ ...x, [key]: e.target.checked }))} />
+                  <span>{label}</span>
+                </label>
+              </div>
+            ))}
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              adminMutation('/api/admin/settings', 'PATCH', settings, 'Platform settings saved!')
-            }
-            className="min-h-[42px] px-5 rounded-xl gold-gradient-btn text-xs font-semibold"
-          >
-            Save Settings
-          </button>
+          <button type="button" onClick={() => adminMutation('/api/admin/settings', 'PATCH', settings, 'All settings saved & applied!')} className="min-h-[42px] px-5 rounded-xl gold-gradient-btn text-xs font-semibold">Save All Settings</button>
         </div>
       )}
     </div>
