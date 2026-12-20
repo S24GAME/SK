@@ -367,7 +367,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowSettings(true)}
-              aria-label="Settings"
+              aria-label="Profile" title="Profile"
               className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-emerald-200/85 hover:bg-emerald-900/40"
             >
               <Settings size={18} />
@@ -388,6 +388,7 @@ export default function App() {
                   referrerPolicy="no-referrer"
                   className="w-7 h-7 rounded-lg object-cover"
                 />
+                <span className="text-xs font-bold text-white">Profile</span>
                 <span className="font-mono-num text-xs font-semibold text-[#F3D37A]">
                   ${Number(user.walletBalance).toFixed(2)}
                 </span>
@@ -579,7 +580,7 @@ export default function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
           <div className="glass-panel w-full max-w-md rounded-2xl p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-emerald-500/15 pb-3">
-              <h2 className="text-base font-bold text-white">Account & Settings</h2>
+              <h2 className="text-base font-bold text-white">My Profile</h2>
               <button
                 type="button"
                 onClick={() => setShowSettings(false)}
