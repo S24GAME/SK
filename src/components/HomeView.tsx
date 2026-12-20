@@ -7,6 +7,8 @@ import {
   Globe,
   Headphones,
   Megaphone,
+  Nfc,
+  Trophy,
   Plus,
   ShieldCheck,
   Users,
@@ -128,6 +130,30 @@ export function HomeView({
 
   return (
     <div className="space-y-6 sl-fade-up">
+      {/* Balance bank card — very top */}
+      <section className="relative overflow-hidden rounded-[1.75rem] p-5 sm:p-6 text-white shadow-2xl shadow-emerald-950/60 border border-[#F3D37A]/30 bg-gradient-to-br from-[#0b3d2a] via-[#06231a] to-black">
+        <div className="pointer-events-none absolute -top-16 -right-10 w-56 h-56 rounded-full bg-[#D4AF37]/25 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-20 -left-8 w-56 h-56 rounded-full bg-emerald-400/20 blur-3xl" />
+        <div className="relative">
+          <div className="flex items-start justify-between">
+            <div><p className="text-[11px] tracking-[0.25em] font-bold text-[#F3D37A]">SL GLOBAL TASKS</p><p className="text-[10px] tracking-widest text-emerald-200/70 mt-0.5">PREMIUM WALLET</p></div>
+            <Nfc size={22} className="text-[#F3D37A] rotate-90" />
+          </div>
+          <div className="mt-5 w-12 h-9 rounded-md bg-gradient-to-br from-[#F3D37A] via-[#D4AF37] to-[#9a7b1e] relative"><div className="absolute inset-x-0 top-1/2 h-px bg-black/30" /><div className="absolute inset-y-0 left-1/3 w-px bg-black/30" /><div className="absolute inset-y-0 right-1/3 w-px bg-black/30" /></div>
+          <p className="mt-5 text-[11px] tracking-widest text-emerald-200/70">AVAILABLE BALANCE</p>
+          <p className="font-mono-num text-4xl font-extrabold mt-1">${user ? Number(user.walletBalance).toFixed(2) : '0.00'}</p>
+          <p className="text-xs text-emerald-200/70 mt-1 font-mono-num">Today +${user ? Number(user.todayEarnings).toFixed(2) : '0.00'} · Total ${user ? Number(user.totalEarnings).toFixed(2) : '0.00'}</p>
+          <div className="flex items-end justify-between mt-4 gap-3">
+            <div className="min-w-0"><p className="text-[10px] tracking-widest text-emerald-200/60">CARD HOLDER</p><p className="text-sm font-bold uppercase truncate">{user ? user.displayName : 'Guest'}</p></div>
+            <div className="text-right shrink-0"><p className="text-[10px] tracking-widest text-emerald-200/60">HONOR SCORE</p><p className="text-sm font-bold text-[#F3D37A]">{user ? user.honorScore : 100}</p></div>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5 mt-5">
+            <button type="button" onClick={() => onNavigate('wallet')} className="min-h-[42px] rounded-xl gold-gradient-btn text-xs font-semibold">Deposit / Withdraw</button>
+            <button type="button" onClick={() => onNavigate('jobs')} className="min-h-[42px] rounded-xl border border-emerald-500/25 bg-emerald-950/60 text-xs font-semibold text-emerald-100">My Jobs</button>
+          </div>
+        </div>
+      </section>
+
       {/* Hero Banner & Official Links */}
       <section className="relative overflow-hidden rounded-3xl border border-[#D4AF37]/35 sl-glow-card">
         <img
@@ -222,50 +248,7 @@ export function HomeView({
       </section>
 
       {/* Wallet Card + Daily Bonus + Referral Card */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Wallet Card */}
-        <div className="glass-panel rounded-2xl p-5 flex flex-col justify-between space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-xs text-emerald-300/75">Available Balance</p>
-              <p className="font-mono-num text-3xl font-bold text-[#F3D37A] mt-1">
-                ${user ? Number(user.walletBalance).toFixed(2) : '0.00'}
-              </p>
-              <p className="text-xs text-emerald-200/70 mt-1 font-mono-num">
-                Today +${user ? Number(user.todayEarnings).toFixed(2) : '0.00'} · Total $
-                {user ? Number(user.totalEarnings).toFixed(2) : '0.00'}
-              </p>
-            </div>
-            <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center text-[#F3D37A]">
-              <Wallet size={20} />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between text-xs text-emerald-200/80 pt-3 border-t border-emerald-500/15">
-            <span>
-              Honor Score:{' '}
-              <strong className="font-mono-num text-white">{user ? user.honorScore : 100}</strong>
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => onNavigate('wallet')}
-              className="min-h-[42px] rounded-xl gold-gradient-btn text-xs font-semibold whitespace-nowrap"
-            >
-              Deposit / Withdraw
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('jobs')}
-              className="min-h-[42px] rounded-xl border border-emerald-500/25 bg-emerald-950/60 text-xs font-semibold text-emerald-100 hover:bg-emerald-900/40 whitespace-nowrap"
-            >
-              My Jobs
-            </button>
-          </div>
-        </div>
-
+      <section className="grid grid-cols-1 gap-4">
         {/* Daily Bonus Card */}
         <div className="glass-panel rounded-2xl p-5 flex flex-col justify-between space-y-4">
           <div className="flex items-start justify-between gap-3">
@@ -305,9 +288,10 @@ export function HomeView({
       </section>
 
       {/* Support / Team entries */}
-      <section className="grid grid-cols-2 gap-3 sm:gap-4">
+      <section className="grid grid-cols-3 gap-3 sm:gap-4">
         {[
           { label: 'Support', sub: 'Help & AI', icon: Headphones, action: () => onNavigate('support') },
+          { label: 'Leaderboard', sub: 'Top earners', icon: Trophy, action: () => document.getElementById('home-leaderboard')?.scrollIntoView({ behavior: 'smooth' }) },
           { label: 'Team', sub: 'Referrals', icon: Users, action: () => onNavigate('referrals') },
         ].map((c) => {
           const Icon = c.icon;
@@ -328,6 +312,21 @@ export function HomeView({
         })}
       </section>
  
+
+      {/* Leaderboard */}
+      <section id="home-leaderboard" className="glass-panel rounded-2xl p-5 space-y-3">
+        <h2 className="text-base font-bold text-white flex items-center gap-2"><Trophy size={18} className="text-[#F3D37A]" /> Leaderboard</h2>
+        {(bootstrap.leaderboard || []).slice(0,5).map((e,i)=>(
+          <div key={e.id} className="flex items-center gap-3 py-1.5">
+            <span className="font-mono-num text-[#F3D37A] font-bold w-7">#{i+1}</span>
+            {e.avatarUrl ? <img src={e.avatarUrl} alt="" className="w-9 h-9 rounded-full object-cover" /> : <span className="w-9 h-9 rounded-full bg-emerald-500/20 flex items-center justify-center text-sm font-bold text-white">{(e.displayName||'?').slice(0,1)}</span>}
+            <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-white truncate">{e.displayName}</p><p className="text-[11px] text-emerald-300/75">Honor {e.honorScore}</p></div>
+            <span className="font-mono-num text-sm text-[#F3D37A]">${Number(e.totalEarnings).toFixed(2)}</span>
+          </div>
+        ))}
+        {(bootstrap.leaderboard||[]).length===0 && <p className="text-xs text-emerald-300/75">No earners yet.</p>}
+      </section>
+
       {/* Live withdrawal popup (real data only) */}
       {wdPopup !== null && recentWithdrawals[wdPopup] && (
         <div className="fixed left-3 bottom-20 lg:bottom-6 z-50 glass-panel rounded-2xl px-4 py-3 flex items-center gap-3 shadow-2xl border border-[#D4AF37]/30 max-w-[calc(100vw-1.5rem)]">
