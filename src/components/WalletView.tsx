@@ -19,6 +19,7 @@ import {
   type UserProfile,
   type WithdrawalItem,
 } from '../types';
+import { SuccessPopup, type PopupState } from './SuccessPopup';
 
 interface WalletViewProps {
   user: UserProfile | null;
@@ -50,6 +51,7 @@ export function WalletView({ user, initialSubTab, onRequireAuth, onRefresh }: Wa
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [copiedAddr, setCopiedAddr] = useState(false);
+  const [popup, setPopup] = useState<PopupState | null>(null);
 
   const loadWalletData = async () => {
     try {
@@ -131,9 +133,16 @@ export function WalletView({ user, initialSubTab, onRequireAuth, onRefresh }: Wa
       const data = await res.json();
       if (!res.ok) {
         setError(data.error || 'Deposit submission failed.');
+        setPopup({ variant: 'error', title: 'Deposit Hoy Nai', message: data.error || 'Deposit submission failed.' });
         return;
       }
       setSuccess('Deposit submitted! Pending finance team verification.');
+      setPopup({
+        variant: 'success',
+        title: 'Balance Add Request Successful! 🎉',
+        message: 'Deposit submit hoyeche. Finance team verify korlei balance tomar wallet e add hoye jabe.',
+        amount: `$${Number(depAmount).toFixed(2)} USD`,
+      });
       setDepTxId('');
       setDepProofUrl('');
       await loadWalletData();
@@ -164,9 +173,16 @@ export function WalletView({ user, initialSubTab, onRequireAuth, onRefresh }: Wa
       const data = await res.json();
       if (!res.ok) {
         setError(data.error || 'Withdrawal failed.');
+        setPopup({ variant: 'error', title: 'Withdraw Hoy Nai', message: data.error || 'Withdrawal failed.' });
         return;
       }
       setSuccess('Withdrawal request submitted and balance reserved.');
+      setPopup({
+        variant: 'success',
+        title: 'Withdraw Successful! 🎉',
+        message: 'Withdrawal request submit hoyeche ar balance reserved ache. Admin process korlei payment peye jaba.',
+        amount: `$${Number(wdAmount).toFixed(2)} USD`,
+      });
       setWdAddress('');
       onRefresh();
       await loadWalletData();
@@ -207,6 +223,7 @@ export function WalletView({ user, initialSubTab, onRequireAuth, onRefresh }: Wa
 
   return (
     <div className="space-y-6">
+      <SuccessPopup popup={popup} onClose={() => setPopup(null)} />
       {/* Premium bank-card style balance card */}
       <div className="relative overflow-hidden rounded-[1.75rem] p-5 sm:p-6 text-white shadow-2xl shadow-emerald-950/60 border border-[#F3D37A]/30 bg-gradient-to-br from-[#0b3d2a] via-[#06231a] to-black">
         <div className="pointer-events-none absolute -top-16 -right-10 w-56 h-56 rounded-full bg-[#D4AF37]/25 blur-3xl" />

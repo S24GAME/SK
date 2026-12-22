@@ -15,6 +15,7 @@ import { authFetch } from '../lib/supabase';
 import { safeHref, type SubmissionItem, type TaskItem } from '../types';
 import { PlatformIcon } from './PlatformIcon';
 import { MediaAttachment, VideoAttachment } from './VideoAttachment';
+import { SuccessPopup, type PopupState } from './SuccessPopup';
 
 interface TaskExecutionModalProps {
   task: TaskItem | null;
@@ -66,6 +67,7 @@ export function TaskExecutionModal({
   const [proofMediaMime, setProofMediaMime] = useState('');
   const [uploading, setUploading] = useState(false);
   const [outcome, setOutcome] = useState<AiVerificationOutcome | null>(null);
+  const [popup, setPopup] = useState<PopupState | null>(null);
 
   useEffect(() => {
     if (task) {
@@ -187,10 +189,30 @@ export function TaskExecutionModal({
       const data = await res.json();
       if (!res.ok) {
         setError(data.error || 'Submission failed.');
+        setPopup({ variant: 'error', title: 'Submit Hoy Nai', message: data.error || 'Submission failed.' });
         return;
       }
       setOutcome(data);
       setStep('result');
+      if (data.aiResult?.decision === 'rejected') {
+        setPopup({
+          variant: 'error',
+          title: 'Task Submit Rejected',
+          message: data.aiResult?.reason || 'Proof ta accept hoy nai. Thik kore abar submit koro.',
+        });
+      } else {
+        setPopup({
+          variant: 'success',
+          title: 'Task Complete Successful! 🎉',
+          message:
+            data.aiResult?.decision === 'approved'
+              ? data.rewardCredited
+                ? 'Proof approved! Reward tomar wallet balance e add hoye geche.'
+                : 'Proof approved hoyeche!'
+              : 'Proof submit hoyeche. Review sesh hole result jante parba.',
+          amount: `+$${Number(task.reward).toFixed(2)} USD`,
+        });
+      }
       onCompleted();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Submission failed.');
@@ -203,6 +225,7 @@ export function TaskExecutionModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4">
+      <SuccessPopup popup={popup} onClose={() => setPopup(null)} />
       <div className="glass-panel w-full sm:max-w-xl rounded-t-3xl sm:rounded-2xl max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-emerald-500/15">
           <div className="flex items-center gap-3 min-w-0">

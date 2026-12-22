@@ -21,6 +21,7 @@ import {
 } from '../types';
 import { PlatformIcon } from './PlatformIcon';
 import { MediaAttachment, VideoAttachment } from './VideoAttachment';
+import { SuccessPopup, type PopupState } from './SuccessPopup';
 
 interface JobsViewProps {
   user: UserProfile | null;
@@ -89,6 +90,7 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const bannerRef = useRef<HTMLDivElement | null>(null);
+  const [popup, setPopup] = useState<PopupState | null>(null);
 
   // The form is long and Publish sits at the bottom, so an error banner at
   // the top is off-screen in the Mini App — publishing looked like it did
@@ -340,9 +342,9 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
     }
 
     if (publish && Number(user.walletBalance) < computedBudget) {
-      setError(
-        `Balance kom: Publish korte $${computedBudget.toFixed(2)} USD lagbe, kintu tomar wallet balance $${Number(user.walletBalance).toFixed(2)} USD. Slots komao, reward komao, ba Wallet theke Deposit koro — othoba Save Draft kore rakho.`,
-      );
+      const balanceMsg = `Balance kom: Publish korte $${computedBudget.toFixed(2)} USD lagbe, kintu tomar wallet balance $${Number(user.walletBalance).toFixed(2)} USD. Slots komao, reward komao, ba Wallet theke Deposit koro — othoba Save Draft kore rakho.`;
+      setError(balanceMsg);
+      setPopup({ variant: 'error', title: 'Balance Kom', message: balanceMsg, amount: `$${Number(user.walletBalance).toFixed(2)} USD` });
       return;
     }
 
@@ -363,6 +365,7 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
           const editData = await parseJsonSafe(editRes);
           if (!editRes.ok) {
             setError(editData.error || 'Failed to update draft.');
+            setPopup({ variant: 'error', title: 'Job Publish Hoy Nai', message: editData.error || 'Failed to update draft.' });
             setBusy(false);
             return;
           }
@@ -391,9 +394,19 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
         const data = await parseJsonSafe(res);
         if (!res.ok) {
           setError(data.error || 'Failed to update draft.');
+          setPopup({ variant: 'error', title: 'Job Publish Hoy Nai', message: data.error || 'Failed to update draft.' });
           return;
         }
         setSuccess(publish ? 'Draft published and USD budget deducted!' : 'Draft updated.');
+        if (publish) {
+          setPopup({
+            variant: 'success',
+            title: 'Job Posted Successfully! 🎉',
+            message: 'Tomar job live hoye geche. Budget wallet theke deducted hoye campaign escrow te reserved ache. Worker proof ashle Jobs I Posted theke review korte parba.',
+            amount: `$${computedBudget.toFixed(2)} USD`,
+            primaryLabel: 'View My Job',
+          });
+        }
       } else {
         const res = await authFetch('/api/jobs', {
           method: 'POST',
@@ -420,6 +433,7 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
         const data = await parseJsonSafe(res);
         if (!res.ok) {
           setError(data.error || 'Failed to create task campaign.');
+          setPopup({ variant: 'error', title: 'Job Publish Hoy Nai', message: data.error || 'Failed to create task campaign.' });
           return;
         }
         setSuccess(
@@ -429,11 +443,23 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
               : `Task published live! $${computedBudget.toFixed(2)} USD deducted into campaign escrow.`
             : 'Saved to My Jobs as Draft.',
         );
+        if (publish) {
+          setPopup({
+            variant: 'success',
+            title: 'Job Posted Successfully! 🎉',
+            message:
+              data.job?.status === 'pending_approval'
+                ? 'Job Admin approval er jonno submit hoyeche. Budget wallet theke reserved ache.'
+                : 'Tomar job live hoye geche. Budget wallet theke deducted hoye campaign escrow te reserved ache. Worker proof ashle Jobs I Posted theke review korte parba.',
+            amount: `$${computedBudget.toFixed(2)} USD`,
+            primaryLabel: 'View My Job',
+          });
+        }
       }
       resetForm();
       onRefresh();
       await loadMyJobs();
-      setTab('posted');
+      if (!publish) setTab('posted');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Request failed.');
     } finally {
@@ -488,6 +514,14 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
 
   return (
     <div className="space-y-6">
+      <SuccessPopup
+        popup={popup}
+        onClose={() => setPopup(null)}
+        onPrimary={() => {
+          setPopup(null);
+          setTab('posted');
+        }}
+      />
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-white">My Job</h1>
