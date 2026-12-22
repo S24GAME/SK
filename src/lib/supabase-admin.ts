@@ -122,3 +122,69 @@ export async function verifySupabaseAccessToken(
     avatarUrl,
   };
 }
+
+// ---- Supabase Storage for job video attachments & proof media ----
+// Uploaded files must survive Render restarts/deploys, so they go to a
+// public Supabase Storage bucket when the secret/service key is present.
+// Callers fall back to local disk only when this returns null.
+const UPLOAD_BUCKET = 'sl-uploads';
+let bucketEnsured = false;
+
+function getSecretKey(): string {
+  const candidates = [
+    process.env['SUPABASE_SECRET_KEY'],
+    process.env['SUPABASE_SERVICE_ROLE_KEY'],
+  ]
+    .map((v) => (v || '').trim())
+    .filter(Boolean);
+  // sb_secret_ keys and legacy service_role JWTs can manage storage.
+  return candidates.find((v) => v.startsWith('sb_secret_') || v.split('.').length === 3) || '';
+}
+
+export async function uploadToSupabaseStorage(params: {
+  buffer: Buffer;
+  mimeType: string;
+  filename: string;
+}): Promise<string | null> {
+  const { supabaseUrl } = getSupabasePublicConfig();
+  const secretKey = getSecretKey();
+  if (!supabaseUrl || !secretKey) return null;
+  try {
+    const client = createClient(supabaseUrl, secretKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    if (!bucketEnsured) {
+      const { data: buckets } = await client.storage.listBuckets();
+      if (!buckets?.some((b) => b.name === UPLOAD_BUCKET)) {
+        const { error } = await client.storage.createBucket(UPLOAD_BUCKET, {
+          public: true,
+          fileSizeLimit: 50 * 1024 * 1024,
+          allowedMimeTypes: [
+            'image/png', 'image/jpeg', 'image/webp', 'image/gif',
+            'video/mp4', 'video/webm', 'video/quicktime',
+          ],
+        });
+        if (error && !/already exists/i.test(error.message)) {
+          console.error('Storage bucket create failed:', error.message);
+          return null;
+        }
+      }
+      bucketEnsured = true;
+    }
+    const { error } = await client.storage
+      .from(UPLOAD_BUCKET)
+      .upload(params.filename, params.buffer, {
+        contentType: params.mimeType,
+        upsert: false,
+      });
+    if (error) {
+      console.error('Supabase storage upload failed:', error.message);
+      return null;
+    }
+    const { data } = client.storage.from(UPLOAD_BUCKET).getPublicUrl(params.filename);
+    return data?.publicUrl || null;
+  } catch (e) {
+    console.error('Supabase storage upload error:', e);
+    return null;
+  }
+}

@@ -1,5 +1,5 @@
 import express from 'express';
-import { and, desc, eq, gte, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   appSettings,
@@ -1330,7 +1330,20 @@ export function createAdminRouter() {
         .innerJoin(users, eq(supportTickets.userId, users.id))
         .orderBy(desc(supportTickets.updatedAt))
         .limit(150);
-      res.json({ tickets: rows });
+      const ticketIds = rows.map((r) => r.ticket.id);
+      const msgs = ticketIds.length
+        ? await db
+            .select()
+            .from(ticketMessages)
+            .where(inArray(ticketMessages.ticketId, ticketIds))
+            .orderBy(ticketMessages.createdAt)
+        : [];
+      res.json({
+        tickets: rows.map((r) => ({
+          ...r,
+          messages: msgs.filter((m) => m.ticketId === r.ticket.id),
+        })),
+      });
     } catch (error) {
       console.error('Admin tickets error:', error);
       res.status(500).json({ error: 'Failed to load tickets.' });

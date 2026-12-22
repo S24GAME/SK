@@ -22,12 +22,13 @@ import {
 
 interface WalletViewProps {
   user: UserProfile | null;
+  initialSubTab?: 'history' | 'deposit' | 'withdraw';
   onRequireAuth: () => void;
   onRefresh: () => void;
 }
 
-export function WalletView({ user, onRequireAuth, onRefresh }: WalletViewProps) {
-  const [subTab, setSubTab] = useState<'history' | 'deposit' | 'withdraw'>('history');
+export function WalletView({ user, initialSubTab, onRequireAuth, onRefresh }: WalletViewProps) {
+  const [subTab, setSubTab] = useState<'history' | 'deposit' | 'withdraw'>(initialSubTab || 'history');
   const [methods, setMethods] = useState<PaymentMethod[]>([]);
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
   const [deposits, setDeposits] = useState<DepositItem[]>([]);

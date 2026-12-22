@@ -79,6 +79,9 @@ async function startServer() {
       res.status(404).json({ error: 'File not found.' });
       return;
     }
+    if (req.query['download']) {
+      res.setHeader('Content-Disposition', `attachment; filename="${raw}"`);
+    }
     res.sendFile(resolved);
   });
 

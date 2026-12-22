@@ -14,6 +14,7 @@ import {
 import { authFetch } from '../lib/supabase';
 import { safeHref, type SubmissionItem, type TaskItem } from '../types';
 import { PlatformIcon } from './PlatformIcon';
+import { MediaAttachment, VideoAttachment } from './VideoAttachment';
 
 interface TaskExecutionModalProps {
   task: TaskItem | null;
@@ -266,6 +267,13 @@ export function TaskExecutionModal({
               </p>
             </div>
 
+            {task.mediaVideoUrl && (
+              <VideoAttachment url={task.mediaVideoUrl} label="Job Video — watch & download" />
+            )}
+            {task.mediaImageUrl && (
+              <MediaAttachment url={task.mediaImageUrl} label="Job Image" />
+            )}
+
             <div className="grid grid-cols-3 gap-3 text-center">
               <div className="glass-card-subtle rounded-xl p-3">
                 <p className="text-[11px] text-emerald-300/70">Reward</p>
@@ -314,20 +322,30 @@ export function TaskExecutionModal({
                 Complete the task in the opened window
               </p>
               <p className="text-xs text-emerald-200/80 leading-relaxed">
-                Once you have completed the action at{' '}
-                <a
-                  href={safeHref(task.targetUrl)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[#F3D37A] underline break-all"
-                >
-                  {task.targetUrl}
-                </a>
-                , click Continue below to unlock proof submission.
+                {task.targetUrl ? (
+                  <>
+                    Once you have completed the action at{' '}
+                    <a
+                      href={safeHref(task.targetUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#F3D37A] underline break-all"
+                    >
+                      {task.targetUrl}
+                    </a>
+                    , click Continue below to unlock proof submission.
+                  </>
+                ) : (
+                  'Watch/download the job video, do the work as instructed, then click Continue to submit your proof (e.g. your edited video).'
+                )}
               </p>
             </div>
 
+            {task.mediaVideoUrl && (
+              <VideoAttachment url={task.mediaVideoUrl} label="Job Video — watch & download" />
+            )}
             <div className="flex flex-col sm:flex-row gap-3">
+              {task.targetUrl && (
               <a
                 href={safeHref(task.targetUrl)}
                 target="_blank"
@@ -337,6 +355,7 @@ export function TaskExecutionModal({
                 <ExternalLink size={16} />
                 <span>Re-open Task Link</span>
               </a>
+              )}
 
               <button
                 type="button"
@@ -399,7 +418,7 @@ export function TaskExecutionModal({
                   <span className="text-xs text-emerald-200/80">
                     {proofMediaUrl
                       ? 'Uploaded successfully — tap to replace'
-                      : 'Tap to select file (max 15MB)'}
+                      : 'Tap to select file (max 50MB)'}
                   </span>
                   <input
                     type="file"
@@ -408,6 +427,11 @@ export function TaskExecutionModal({
                     onChange={(e) => handleFileUpload(e.target.files?.[0])}
                   />
                 </label>
+                {proofMediaUrl && proofMediaMime.startsWith('video/') && (
+                  <div className="mt-2">
+                    <VideoAttachment url={proofMediaUrl} label="Your Video Proof" />
+                  </div>
+                )}
                 {proofMediaUrl && proofMediaMime.startsWith('image/') && (
                   <img
                     src={proofMediaUrl}
@@ -454,12 +478,12 @@ export function TaskExecutionModal({
               {busy ? (
                 <>
                   <Loader2 size={18} className="animate-spin" />
-                  <span>Running AI Verification...</span>
+                  <span>Submitting...</span>
                 </>
               ) : (
                 <>
                   <ShieldCheck size={18} />
-                  <span>Submit for AI Verification</span>
+                  <span>{task.isUserJob ? 'Submit to Job Poster' : 'Submit for AI Verification'}</span>
                 </>
               )}
             </button>

@@ -50,6 +50,29 @@ type ActiveTab = 'home' | 'tasks' | 'jobs' | 'wallet' | 'referrals' | 'support' 
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+  const [walletSubTab, setWalletSubTab] = useState<'history' | 'deposit' | 'withdraw'>('history');
+  const [jobsInitialTab, setJobsInitialTab] = useState<'post' | 'submissions' | 'posted'>('post');
+  const [jobsViewKey, setJobsViewKey] = useState(0);
+  const [walletViewKey, setWalletViewKey] = useState(0);
+  const handleHomeNavigate = (tab: string) => {
+    if (tab === 'wallet-deposit' || tab === 'wallet-withdraw') {
+      setWalletSubTab(tab === 'wallet-deposit' ? 'deposit' : 'withdraw');
+      setWalletViewKey((k) => k + 1);
+      setActiveTab('wallet');
+      return;
+    }
+    if (tab === 'my-jobs') {
+      setJobsInitialTab('posted');
+      setJobsViewKey((k) => k + 1);
+      setActiveTab('jobs');
+      return;
+    }
+    if (tab === 'jobs') {
+      setJobsInitialTab('post');
+      setJobsViewKey((k) => k + 1);
+    }
+    setActiveTab(tab as ActiveTab);
+  };
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -293,7 +316,7 @@ export default function App() {
   const navLinks: Array<{ id: ActiveTab; label: string; icon: typeof Home }> = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'tasks', label: 'Tasks', icon: ListChecks },
-    { id: 'jobs', label: 'Post Job', icon: Briefcase },
+    { id: 'jobs', label: 'My Job', icon: Briefcase },
     { id: 'wallet', label: 'Wallet', icon: Wallet },
     { id: 'referrals', label: 'Team', icon: Users },
     ...(isAdmin ? [{ id: 'admin' as ActiveTab, label: 'Admin', icon: Shield }] : []),
@@ -440,7 +463,7 @@ export default function App() {
           <HomeView
             bootstrap={bootstrap}
             user={user}
-            onNavigate={(tab) => setActiveTab(tab as ActiveTab)}
+            onNavigate={handleHomeNavigate}
             onStartTask={(task) => setSelectedTask(task)}
             onRefresh={() => {
               loadBootstrap();
@@ -457,6 +480,8 @@ export default function App() {
           />
         ) : activeTab === 'jobs' ? (
           <JobsView
+            key={jobsViewKey}
+            initialTab={jobsInitialTab}
             user={user}
             categories={bootstrap.socialCategories}
             onRequireAuth={() => setShowAuthModal(true)}
@@ -467,6 +492,8 @@ export default function App() {
           />
         ) : activeTab === 'wallet' ? (
           <WalletView
+            key={walletViewKey}
+            initialSubTab={walletSubTab}
             user={user}
             onRequireAuth={() => setShowAuthModal(true)}
             onRefresh={() => {
@@ -497,7 +524,7 @@ export default function App() {
           {[
             { id: 'home', label: 'Home', icon: Home },
             { id: 'tasks', label: 'Tasks', icon: ListChecks },
-            { id: 'jobs', label: 'Post Job', icon: Briefcase },
+            { id: 'jobs', label: 'My Job', icon: Briefcase },
             { id: 'wallet', label: 'Wallet', icon: Wallet },
             { id: 'referrals', label: 'Team', icon: Users },
             ...(isAdmin ? [{ id: 'admin' as ActiveTab, label: 'Admin', icon: Shield }] : []),
@@ -577,18 +604,18 @@ export default function App() {
         </div>
       )}
 
-      {/* Settings & Account Profile Modal */}
+      {/* Profile — full-screen page */}
       {showSettings && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="glass-panel w-full max-w-md rounded-2xl p-6 space-y-5">
+        <div className="fixed inset-0 z-50 bg-[#04120C] overflow-y-auto sl-fade-up">
+          <div className="w-full max-w-2xl mx-auto min-h-full p-5 sm:p-8 space-y-5 pb-24">
             <div className="flex items-center justify-between border-b border-emerald-500/15 pb-3">
-              <h2 className="text-base font-bold text-white">My Profile</h2>
+              <h2 className="text-xl font-bold text-white">My Profile</h2>
               <button
                 type="button"
                 onClick={() => setShowSettings(false)}
-                className="p-1.5 rounded-lg text-emerald-200 hover:bg-emerald-900/40"
+                className="min-h-[44px] px-4 rounded-xl border border-emerald-500/25 bg-emerald-950/60 text-xs font-semibold text-emerald-100"
               >
-                <X size={18} />
+                ← Back
               </button>
             </div>
 
@@ -602,7 +629,7 @@ export default function App() {
                     }
                     alt={user.displayName}
                     referrerPolicy="no-referrer"
-                    className="w-12 h-12 rounded-xl object-cover border border-[#D4AF37]/40"
+                    className="w-20 h-20 rounded-2xl object-cover border-2 border-[#D4AF37]/50"
                   />
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-white truncate">{user.displayName}</p>
@@ -616,8 +643,7 @@ export default function App() {
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="glass-card-subtle rounded-xl p-3"><p className="text-emerald-300/75">Honor Score</p><p className="font-mono-num text-xl font-bold text-white mt-0.5">{user.honorScore} / 100</p></div>
-                  <div className="glass-card-subtle rounded-xl p-3"><p className="text-emerald-300/75">Accuracy</p><p className="font-mono-num text-xl font-bold text-[#F3D37A] mt-0.5">{user.accuracyPercent ?? 100}%</p></div>
+                  <div className="glass-card-subtle rounded-xl p-3 col-span-2"><p className="text-emerald-300/75">Honor Score</p><p className="font-mono-num text-xl font-bold text-white mt-0.5">{user.honorScore} / 100</p></div>
                   <div className="glass-card-subtle rounded-xl p-3"><p className="text-emerald-300/75">Balance</p><p className="font-mono-num text-xl font-bold text-white mt-0.5">${Number(user.walletBalance).toFixed(2)}</p></div>
                   <div className="glass-card-subtle rounded-xl p-3"><p className="text-emerald-300/75">Total Referral</p><p className="font-mono-num text-xl font-bold text-white mt-0.5">{user.referralCount ?? bootstrap?.stats.myTotalReferrals ?? 0}</p></div>
                 </div>

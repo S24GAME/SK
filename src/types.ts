@@ -22,7 +22,6 @@ export interface UserProfile {
   dailyBonusLastClaimedAt: string | null;
   dailyStreak: number;
   createdAt: string;
-  accuracyPercent?: number;
   referralCount?: number;
   withdrawalHistory?: Array<{id:number;amount:number;status:string;methodName?:string;createdAt:string}>;
 }
@@ -318,6 +317,8 @@ export function safeHref(url: string | undefined | null): string {
   if (!url) return '#';
   const trimmed = url.trim();
   if (trimmed.startsWith('#')) return trimmed;
+  // Same-origin uploaded files (job video attachments / proof media)
+  if (trimmed.startsWith('/api/uploads/')) return trimmed;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {

@@ -30,7 +30,7 @@ import {
   verifyTaskProofWithAI,
 } from '../lib/gemini.ts';
 import { adjustUserScore, creditApprovedSubmission } from '../lib/wallet.ts';
-import { getSupabasePublicConfig } from '../lib/supabase-admin.ts';
+import { getSupabasePublicConfig, uploadToSupabaseStorage } from '../lib/supabase-admin.ts';
 import { botUsername, takePendingReferral } from '../lib/telegramBot.ts';
 import {
   generateReferralCode,
@@ -68,7 +68,7 @@ const MIME_TO_EXT: Record<string, string> = {
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 15 * 1024 * 1024 },
+  limits: { fileSize: 50 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (ALLOWED_MIME_TYPES.has(file.mimetype)) {
       cb(null, true);
@@ -111,6 +111,12 @@ async function getUserPendingEarnings(userId: number): Promise<number> {
       ),
     );
   return Number((row?.pending || 0).toFixed(2));
+}
+
+function isSafeMediaUrl(urlStr: string): boolean {
+  if (!urlStr) return true;
+  if (urlStr.startsWith('/api/uploads/')) return true;
+  return isSafeHttpUrl(urlStr);
 }
 
 function isSafeHttpUrl(urlStr: string): boolean {
@@ -466,17 +472,12 @@ export function createUserRouter() {
           .limit(20),
         getUserPendingEarnings(uid),
       ]);
-      const [approvedRows, rejectedRows, referralRows, wdRows] = await Promise.all([
-        db.select({ count: sql<number>`count(*)::int` }).from(submissions).where(and(eq(submissions.userId, uid), eq(submissions.status, 'approved'))),
-        db.select({ count: sql<number>`count(*)::int` }).from(submissions).where(and(eq(submissions.userId, uid), eq(submissions.status, 'rejected'))),
+      const [referralRows, wdRows] = await Promise.all([
         db.select({ count: sql<number>`count(*)::int` }).from(referrals).where(eq(referrals.referrerUserId, uid)),
         db.select().from(withdrawals).where(eq(withdrawals.userId, uid)).orderBy(desc(withdrawals.createdAt)).limit(10),
       ]);
-      const approvedCount = Number(approvedRows[0]?.count || 0);
-      const rejectedCount = Number(rejectedRows[0]?.count || 0);
-      const accuracyPercent = approvedCount + rejectedCount === 0 ? 100 : Math.round((approvedCount / (approvedCount + rejectedCount)) * 100);
       res.json({
-        user: { ...req.dbUser, pendingEarnings, accuracyPercent, referralCount: Number(referralRows[0]?.count || 0), withdrawalHistory: wdRows.map((w:any)=>({id:w.id,amount:Number(w.amount),status:w.status,methodName:w.methodName||w.paymentMethodName||'',createdAt:w.createdAt})) },
+        user: { ...req.dbUser, pendingEarnings, referralCount: Number(referralRows[0]?.count || 0), withdrawalHistory: wdRows.map((w:any)=>({id:w.id,amount:Number(w.amount),status:w.status,methodName:w.methodName||w.paymentMethodName||'',createdAt:w.createdAt})) },
         notifications: userNotifications,
         scoreHistory: userScoreHistory,
       });
@@ -567,9 +568,14 @@ export function createUserRouter() {
 
   // Upload endpoint for screenshots, videos, deposit receipts, and support attachments
   router.post('/upload', requireAuth, requireActiveUser, (req: AuthRequest, res) => {
-    upload.single('file')(req, res, (err) => {
+    upload.single('file')(req, res, async (err) => {
       if (err) {
-        res.status(400).json({ error: err.message || 'Upload failed.' });
+        const tooBig = (err as { code?: string }).code === 'LIMIT_FILE_SIZE';
+        res.status(400).json({
+          error: tooBig
+            ? 'File is too large. Maximum upload size is 50MB — please compress the video and try again.'
+            : err.message || 'Upload failed.',
+        });
         return;
       }
       if (!req.file) {
@@ -578,6 +584,16 @@ export function createUserRouter() {
       }
       const ext = MIME_TO_EXT[req.file.mimetype] || '.bin';
       const safeName = `${Date.now()}_${crypto.randomBytes(12).toString('hex')}${ext}`;
+      // Prefer Supabase Storage so job videos / proof survive restarts.
+      const publicUrl = await uploadToSupabaseStorage({
+        buffer: req.file.buffer,
+        mimeType: req.file.mimetype,
+        filename: safeName,
+      });
+      if (publicUrl) {
+        res.json({ url: publicUrl, mimeType: req.file.mimetype, size: req.file.size, storage: 'supabase' });
+        return;
+      }
       const targetPath = path.resolve(UPLOADS_DIR, safeName);
       if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
         res.status(400).json({ error: 'Invalid upload path.' });
@@ -588,6 +604,7 @@ export function createUserRouter() {
         url: `/api/uploads/${safeName}`,
         mimeType: req.file.mimetype,
         size: req.file.size,
+        storage: 'local',
       });
     });
   });
@@ -784,6 +801,10 @@ export function createUserRouter() {
           res.status(400).json({ error: 'Proof URL must start with http:// or https://.' });
           return;
         }
+        if (proofMediaUrl && !isSafeMediaUrl(proofMediaUrl)) {
+          res.status(400).json({ error: 'Proof media must be an uploaded file or an https:// link.' });
+          return;
+        }
         if (!cleanText && !cleanUrl && !proofMediaUrl) {
           res.status(400).json({ error: 'Please provide proof text, URL, or uploaded media.' });
           return;
@@ -797,11 +818,15 @@ export function createUserRouter() {
           const resolved = path.resolve(UPLOADS_DIR, filename);
           if (resolved.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(resolved)) {
             const buf = fs.readFileSync(resolved);
-            mediaBase64 = buf.toString('base64');
+            // Only small images go to AI; videos are reviewed by the poster/admin.
+            if ((proofMediaMime || '').startsWith('image/') && buf.length <= 5 * 1024 * 1024) {
+              mediaBase64 = buf.toString('base64');
+            }
             mediaHashInput = crypto.createHash('sha256').update(buf).digest('hex');
           }
         }
 
+        if (!mediaHashInput && proofMediaUrl) mediaHashInput = proofMediaUrl;
         const proofHash = crypto
           .createHash('sha256')
           .update(`${taskId}:${cleanText}:${cleanUrl}:${mediaHashInput}`)
@@ -816,7 +841,24 @@ export function createUserRouter() {
         const settings = await getPlatformSettings();
 
         let aiResult;
-        try {
+        if (task.isUserJob) {
+          // Posted jobs (e.g. "edit this video for me") are reviewed by the
+          // job poster, who watches/downloads the proof video and approves.
+          aiResult = {
+            decision: 'needs_review' as const,
+            confidence: 0,
+            reason: 'Submitted to the job poster for review. You will be notified when they approve or reject.',
+            checks: {
+              ocrSummary: 'Poster review',
+              mediaIntegrity: proofMediaUrl ? 'Video/media attached' : 'No media attached',
+              urlValidation: cleanUrl ? 'Format valid' : 'N/A',
+              duplicateRisk: dupHashRows.length > 0 ? 'Duplicate hash found' : 'Unique hash',
+              manipulationDetected: false,
+              spamDetected: false,
+              fraudRiskLevel: 'low' as const,
+            },
+          };
+        } else try {
           aiResult = await verifyTaskProofWithAI({
             taskTitle: task.title,
             taskPlatform: task.platform,
@@ -915,6 +957,14 @@ export function createUserRouter() {
             type: 'warning',
           });
         } else {
+          if (task.isUserJob && task.creatorUserId) {
+            await db.insert(notifications).values({
+              userId: task.creatorUserId,
+              title: 'New submission on your job',
+              body: `A worker submitted proof for "${task.title}". Open My Job to watch and review it.`,
+              type: 'info',
+            });
+          }
           // Needs Review -> update referral state if waiting first task
           await db
             .update(referrals)
@@ -1029,8 +1079,19 @@ export function createUserRouter() {
         res.status(400).json({ error: 'Provide a valid task title and instructions (min 10 chars).' });
         return;
       }
-      if (!isSafeHttpUrl(cleanTarget)) {
+      const cleanMediaImage = (mediaImageUrl || '').trim().slice(0, 500);
+      const cleanMediaVideo = (mediaVideoUrl || '').trim().slice(0, 500);
+      if (!isSafeMediaUrl(cleanMediaImage) || !isSafeMediaUrl(cleanMediaVideo)) {
+        res.status(400).json({ error: 'Attached media must be an uploaded file or an https:// link.' });
+        return;
+      }
+      // A video-edit style job may have no page/channel URL at all.
+      if (cleanTarget && !isSafeHttpUrl(cleanTarget)) {
         res.status(400).json({ error: 'Target URL must start with http:// or https://.' });
+        return;
+      }
+      if (!cleanTarget && !cleanMediaVideo && !cleanMediaImage) {
+        res.status(400).json({ error: 'Add a target URL or attach a video/image for workers.' });
         return;
       }
       const settings = await getPlatformSettings();
@@ -1098,8 +1159,8 @@ export function createUserRouter() {
               isUserJob: true,
               budgetTotal: totalBudget,
               budgetRemaining: totalBudget,
-              mediaImageUrl: mediaImageUrl || '',
-              mediaVideoUrl: mediaVideoUrl || '',
+              mediaImageUrl: cleanMediaImage,
+              mediaVideoUrl: cleanMediaVideo,
             })
             .returning();
 
@@ -1144,8 +1205,8 @@ export function createUserRouter() {
               isUserJob: true,
               budgetTotal: totalBudget,
               budgetRemaining: 0,
-              mediaImageUrl: mediaImageUrl || '',
-              mediaVideoUrl: mediaVideoUrl || '',
+              mediaImageUrl: cleanMediaImage,
+              mediaVideoUrl: cleanMediaVideo,
             })
             .returning();
           return draftJob;
@@ -1166,8 +1227,10 @@ export function createUserRouter() {
   router.patch('/jobs/:id', requireAuth, requireActiveUser, async (req: AuthRequest, res) => {
     try {
       const jobId = Number(req.params['id']);
-      const { action, title, description, rewardPerUser, totalSlots, country, language, deadline } =
-        req.body as {
+      const {
+        action, title, description, rewardPerUser, totalSlots, country, language, deadline,
+        platform, taskType, targetHandle, targetUrl, category, proofType, mediaImageUrl, mediaVideoUrl,
+      } = req.body as {
           action?: 'publish' | 'pause' | 'resume' | 'cancel' | 'edit';
           title?: string;
           description?: string;
@@ -1176,6 +1239,14 @@ export function createUserRouter() {
           country?: string;
           language?: string;
           deadline?: string;
+          platform?: string;
+          taskType?: string;
+          targetHandle?: string;
+          targetUrl?: string;
+          category?: string;
+          proofType?: string;
+          mediaImageUrl?: string;
+          mediaVideoUrl?: string;
         };
 
       const updated = await db.transaction(async (tx) => {
@@ -1211,6 +1282,15 @@ export function createUserRouter() {
               country: country || job.country,
               language: language || job.language,
               deadline: deadline ?? job.deadline,
+              platform: platform?.trim() || job.platform,
+              taskType: taskType?.trim().slice(0, 60) || job.taskType,
+              targetHandle: targetHandle !== undefined ? deriveTargetHandle(targetHandle, targetUrl || job.targetUrl) : job.targetHandle,
+              targetUrl: targetUrl !== undefined ? targetUrl.trim() : job.targetUrl,
+              category: category || job.category,
+              proofType: proofType || job.proofType,
+              mediaImageUrl: mediaImageUrl !== undefined && isSafeMediaUrl(mediaImageUrl.trim()) ? mediaImageUrl.trim().slice(0, 500) : job.mediaImageUrl,
+              mediaVideoUrl: mediaVideoUrl !== undefined && isSafeMediaUrl(mediaVideoUrl.trim()) ? mediaVideoUrl.trim().slice(0, 500) : job.mediaVideoUrl,
+              instructions: description ? description.trim().slice(0, 2000) : job.instructions,
               updatedAt: new Date(),
             })
             .where(eq(tasks.id, job.id))
@@ -1247,10 +1327,11 @@ export function createUserRouter() {
             referenceId: String(job.id),
             description: `Published draft job "${job.title}"`,
           });
+          const settings = await getPlatformSettings();
           const [resJob] = await tx
             .update(tasks)
             .set({
-              status: 'active',
+              status: settings.requireAdminApprovalForJobs ? 'pending_approval' : 'active',
               budgetTotal: totalBudget,
               budgetRemaining: totalBudget,
               updatedAt: new Date(),
@@ -1351,6 +1432,108 @@ export function createUserRouter() {
       res.status(500).json({ error: 'Failed to update job.' });
     }
   });
+
+
+  // Job poster: submissions received on my posted job
+  router.get('/jobs/:id/submissions', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const jobId = Number(req.params['id']);
+      const [job] = await db
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.id, jobId), eq(tasks.creatorUserId, req.dbUser!.id), eq(tasks.isUserJob, true)))
+        .limit(1);
+      if (!job) {
+        res.status(404).json({ error: 'Job not found.' });
+        return;
+      }
+      const rows = await db
+        .select({
+          submission: submissions,
+          workerName: users.displayName,
+          workerAvatarUrl: users.avatarUrl,
+          workerHonorScore: users.honorScore,
+        })
+        .from(submissions)
+        .innerJoin(users, eq(submissions.userId, users.id))
+        .where(eq(submissions.taskId, jobId))
+        .orderBy(desc(submissions.createdAt))
+        .limit(100);
+      res.json({ job, submissions: rows });
+    } catch (error) {
+      console.error('Job submissions error:', error);
+      res.status(500).json({ error: 'Failed to load job submissions.' });
+    }
+  });
+
+  // Job poster: approve (credits worker from escrow) or reject a submission
+  router.post(
+    '/jobs/:id/submissions/:submissionId/review',
+    requireAuth,
+    requireActiveUser,
+    async (req: AuthRequest, res) => {
+      try {
+        const jobId = Number(req.params['id']);
+        const submissionId = Number(req.params['submissionId']);
+        const { decision, note } = req.body as { decision?: string; note?: string };
+        if (decision !== 'approve' && decision !== 'reject') {
+          res.status(400).json({ error: 'Decision must be approve or reject.' });
+          return;
+        }
+        const [job] = await db
+          .select()
+          .from(tasks)
+          .where(and(eq(tasks.id, jobId), eq(tasks.creatorUserId, req.dbUser!.id), eq(tasks.isUserJob, true)))
+          .limit(1);
+        if (!job) {
+          res.status(404).json({ error: 'Job not found.' });
+          return;
+        }
+        const [sub] = await db
+          .select()
+          .from(submissions)
+          .where(and(eq(submissions.id, submissionId), eq(submissions.taskId, jobId)))
+          .limit(1);
+        if (!sub) {
+          res.status(404).json({ error: 'Submission not found.' });
+          return;
+        }
+        if (sub.status === 'approved' || sub.rewardCredited) {
+          res.status(400).json({ error: 'This submission is already approved and paid.' });
+          return;
+        }
+        if (decision === 'approve') {
+          const credited = await creditApprovedSubmission({
+            submissionId: sub.id,
+            reviewerUserId: req.dbUser!.id,
+            reviewNote: (note || '').trim().slice(0, 300) || 'Approved by job poster',
+          });
+          res.json({ submission: credited.submission, rewardCredited: !credited.alreadyCredited });
+          return;
+        }
+        const [updated] = await db
+          .update(submissions)
+          .set({
+            status: 'rejected',
+            reviewedByUserId: req.dbUser!.id,
+            reviewNote: (note || '').trim().slice(0, 300) || 'Rejected by job poster',
+            reviewedAt: new Date(),
+          })
+          .where(eq(submissions.id, sub.id))
+          .returning();
+        await db.insert(notifications).values({
+          userId: sub.userId,
+          title: 'Job submission rejected',
+          body: `The poster rejected your proof for "${job.title}".${note ? ` Note: ${String(note).slice(0, 160)}` : ''} You can submit again.`,
+          type: 'warning',
+        });
+        res.json({ submission: updated, rewardCredited: false });
+      } catch (error) {
+        console.error('Job submission review error:', error);
+        res.status(500).json({ error: error instanceof Error ? error.message : 'Review failed.' });
+      }
+    },
+  );
 
   // Wallet, Deposits, Withdrawals
   router.get('/payment-methods', async (_req, res) => {

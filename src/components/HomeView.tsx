@@ -150,15 +150,14 @@ export function HomeView({
             <div className="text-right shrink-0"><p className="text-[10px] tracking-widest text-emerald-200/60">HONOR SCORE</p><p className="text-sm font-bold text-[#F3D37A]">{user ? user.honorScore : 100}</p></div>
           </div>
           <div className="grid grid-cols-2 gap-2.5 mt-5">
-            <button type="button" onClick={() => onNavigate('wallet')} className="min-h-[42px] rounded-xl gold-gradient-btn text-xs font-semibold">Deposit / Withdraw</button>
-            <button type="button" onClick={() => onNavigate('jobs')} className="min-h-[42px] rounded-xl border border-emerald-500/25 bg-emerald-950/60 text-xs font-semibold text-emerald-100">My Jobs</button>
+            <button type="button" onClick={() => onNavigate('wallet-withdraw')} className="min-h-[46px] rounded-xl gold-gradient-btn text-sm font-bold">Withdraw</button>
+            <button type="button" onClick={() => onNavigate('wallet-deposit')} className="min-h-[46px] rounded-xl border border-[#D4AF37]/45 bg-[#D4AF37]/10 text-sm font-bold text-[#F3D37A]">Deposit</button>
           </div>
         </div>
       </section>
 
 
-      {/* Withdraw + Official links right below balance card */}
-      <button type="button" onClick={() => onNavigate('wallet')} className="w-full min-h-[48px] rounded-2xl gold-gradient-btn text-sm font-bold">Withdraw</button>
+      {/* Official links right below balance card */}
       <section className="glass-panel rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold text-emerald-200/90">Official Channels & Links</h2>
@@ -314,13 +313,26 @@ export function HomeView({
         </section>
       )}
 
-      {/* Leaderboard modal — opened from the Home button only */}
+      {/* Big My Job button — bottom of Home */}
+      <button
+        type="button"
+        onClick={() => onNavigate('my-jobs')}
+        className="w-full min-h-[64px] rounded-3xl gold-gradient-btn text-lg font-extrabold flex items-center justify-center gap-2.5 shadow-2xl shadow-emerald-950/50 active:scale-[0.99] transition-transform"
+      >
+        <Plus size={24} />
+        <span>My Job</span>
+      </button>
+      <p className="text-center text-[11px] text-emerald-300/70 -mt-3">
+        Post a job · My Submissions · Jobs I Posted
+      </p>
+
+      {/* Leaderboard full-screen page — opened from the Home button only */}
       {showLeaderboard && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-3" onClick={() => setShowLeaderboard(false)}>
-          <div className="glass-panel w-full max-w-md rounded-3xl p-5 space-y-4 max-h-[85vh] overflow-y-auto sl-fade-up border border-[#D4AF37]/30" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-[#04120C] overflow-y-auto sl-fade-up">
+          <div className="w-full max-w-2xl mx-auto min-h-full p-5 sm:p-8 space-y-5 pb-24">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-bold text-white flex items-center gap-2"><Trophy size={20} className="text-[#F3D37A]" /> Leaderboard</h2>
-              <button type="button" aria-label="Close leaderboard" onClick={() => setShowLeaderboard(false)} className="min-h-[40px] min-w-[40px] rounded-xl text-emerald-200 hover:bg-emerald-900/40">✕</button>
+              <button type="button" aria-label="Back" onClick={() => setShowLeaderboard(false)} className="min-h-[44px] px-4 rounded-xl border border-emerald-500/25 bg-emerald-950/60 text-xs font-semibold text-emerald-100">← Back</button>
             </div>
             <div className="grid grid-cols-3 gap-2.5 text-center">
               {prizes.map((prize, i) => (
@@ -333,7 +345,7 @@ export function HomeView({
             </div>
             <p className="text-[11px] text-emerald-300/75">Top earners win these prizes. Prizes are paid by admin after review — not automatic.</p>
             <div className="space-y-1">
-              {(bootstrap.leaderboard || []).slice(0, 10).map((e, i) => (
+              {(bootstrap.leaderboard || []).slice(0, 50).map((e, i) => (
                 <div key={e.id} className="flex items-center gap-3 py-1.5">
                   <span className="font-mono-num text-[#F3D37A] font-bold w-8">{['🥇', '🥈', '🥉'][i] || `#${i + 1}`}</span>
                   {e.avatarUrl ? <img src={e.avatarUrl} alt="" className="w-9 h-9 rounded-full object-cover" /> : <span className="w-9 h-9 rounded-full bg-emerald-500/20 flex items-center justify-center text-sm font-bold text-white">{(e.displayName || '?').slice(0, 1)}</span>}

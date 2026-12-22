@@ -29,6 +29,7 @@ import {
   type TaskItem,
   type UserProfile,
 } from '../types';
+import { MediaAttachment } from './VideoAttachment';
 
 interface AdminPanelViewProps {
   currentUser: UserProfile;
@@ -100,6 +101,7 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
         proofText: string;
         proofUrl: string;
         proofMediaUrl: string;
+        proofMediaMime?: string;
       };
       taskTitle: string;
       taskPlatform: string;
@@ -146,6 +148,7 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
   const [ticketsList, setTicketsList] = useState<
     Array<{
       ticket: { id: number; subject: string; category: string; status: string };
+      messages?: Array<{ id: number; message: string; senderRole: string; attachmentUrl?: string; attachmentMime?: string; createdAt: string }>;
       userName: string;
     }>
   >([]);
@@ -1458,14 +1461,13 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                   </a>
                 )}
                 {row.submission.proofMediaUrl && (
-                  <a
-                    href={safeHref(row.submission.proofMediaUrl)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[#F3D37A] underline flex items-center gap-1"
-                  >
-                    Uploaded Media <ExternalLink size={12} />
-                  </a>
+                  <div className="w-full max-w-md">
+                    <MediaAttachment
+                      url={row.submission.proofMediaUrl}
+                      mime={row.submission.proofMediaMime}
+                      label="Proof Media — watch & download"
+                    />
+                  </div>
                 )}
               </div>
             </div>
@@ -1651,7 +1653,7 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
       {/* Support Desk */}
       {section === 'support' && (
         <div className="space-y-3">
-          {ticketsList.map(({ ticket, userName }) => (
+          {ticketsList.map(({ ticket, userName, messages }) => (
             <div key={ticket.id} className="glass-panel rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -1677,6 +1679,15 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                   {ticket.status === 'closed' ? 'Reopen' : 'Close'}
                 </button>
               </div>
+              {(messages || []).map((m) => (
+                <div key={m.id} className="glass-card-subtle rounded-lg p-3 space-y-2">
+                  <p className="text-[11px] text-emerald-300/70">{m.senderRole} · {new Date(m.createdAt).toLocaleString()}</p>
+                  <p className="text-xs text-emerald-100/90 whitespace-pre-line break-words">{m.message}</p>
+                  {m.attachmentUrl && (
+                    <MediaAttachment url={m.attachmentUrl} mime={m.attachmentMime} label="Attached Proof — watch & download" />
+                  )}
+                </div>
+              ))}
               <div className="flex items-center gap-2">
                 <input
                   type="text"
