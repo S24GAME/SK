@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { authFetch } from '../lib/supabase';
 
-type MetricKey = 'newUsers' | 'completions' | 'revenue' | 'cumulativeUsers';
+type MetricKey = 'newUsers' | 'completions' | 'totalDeposit' | 'revenue' | 'cumulativeUsers';
 
 interface AnalyticsData {
   days: number;
@@ -28,7 +28,7 @@ interface AnalyticsData {
   period: Record<string, number>;
   previous: Record<string, number>;
   deltaPct: Record<string, number>;
-  series: Array<{ date: string; newUsers: number; completions: number; revenue: number; cumulativeUsers: number }>;
+  series: Array<{ date: string; newUsers: number; completions: number; totalDeposit: number; revenue: number; cumulativeUsers: number }>;
   topTasks: Array<{ id: number; title: string; platform: string; reward: number; completions: number }>;
   topUsers: Array<{
     id: number; displayName: string; telegramUsername: string; avatarUrl: string;
@@ -41,7 +41,7 @@ interface AnalyticsData {
   platformBreakdown: Array<{ platform: string; completions: number }>;
   today: {
     newUsers: number; completions: number; submissions: number; activeUsers: number;
-    revenue: number; payouts: number; referrals: number; pendingReview: number;
+    totalDeposit: number; revenue: number; payouts: number; referrals: number; pendingReview: number;
     deltaPct: Record<string, number>;
   };
   funnel: { joined: number; didTask: number; deposited: number; withdrew: number };
@@ -60,7 +60,8 @@ const PERIODS = [
 const METRICS: Array<{ key: MetricKey; label: string; color: string; money?: boolean }> = [
   { key: 'newUsers', label: 'New users', color: '#3ea6ff' },
   { key: 'completions', label: 'Completions', color: '#2ba640' },
-  { key: 'revenue', label: 'Revenue', color: '#f3d37a', money: true },
+  { key: 'totalDeposit', label: 'Total Deposit', color: '#38bdf8', money: true },
+  { key: 'revenue', label: 'Revenue (fee)', color: '#f3d37a', money: true },
   { key: 'cumulativeUsers', label: 'Total growth', color: '#c084fc' },
 ];
 
@@ -143,7 +144,7 @@ function AreaChart({ data, metric }: { data: AnalyticsData['series']; metric: Me
         {shortDate(data[Math.floor(data.length / 2)].date)}
       </text>
       <text x={W - PAD} y={H - 4} fill="#aaa" fontSize="9" textAnchor="end">{shortDate(data[data.length - 1].date)}</text>
-      <text x={W - PAD} y={12} fill="#aaa" fontSize="9" textAnchor="end">Peak {metric === 'revenue' ? money(max) : fmt(max)}</text>
+      <text x={W - PAD} y={12} fill="#aaa" fontSize="9" textAnchor="end">Peak {metric === 'revenue' || metric === 'totalDeposit' ? money(max) : fmt(max)}</text>
     </svg>
   );
 }
@@ -217,8 +218,8 @@ export function AdminAnalytics() {
     const lines = [
       ['Telegram bot analytics', `${days} days`, new Date().toISOString()].map(esc).join(','),
       '',
-      'date,new_users,completions,revenue_usd,cumulative_users',
-      ...data.series.map((r) => [r.date, r.newUsers, r.completions, r.revenue, r.cumulativeUsers].join(',')),
+      'date,new_users,completions,total_deposit_usd,revenue_fee_usd,cumulative_users',
+      ...data.series.map((r) => [r.date, r.newUsers, r.completions, r.totalDeposit, r.revenue, r.cumulativeUsers].join(',')),
       '',
       'metric,value',
       ...Object.entries(data.totals).map(([k, v]) => `${k},${v}`),
@@ -254,7 +255,8 @@ export function AdminAnalytics() {
       { label: 'Total users', value: fmt(t.totalUsers), sub: `+${fmt(p.newUsers)} new`, delta: d.newUsers, icon: Users },
       { label: 'Active tasks', value: fmt(t.activeTasks), sub: `${fmt(t.totalTasks)} total tasks`, delta: undefined as number | undefined, icon: ListTodo },
       { label: 'Completions', value: fmt(p.completions), sub: `${fmt(t.approvedCompletions)} all time`, delta: d.completions, icon: CheckCircle2 },
-      { label: 'Revenue', value: money(p.revenue), sub: `${money(t.revenue)} all time`, delta: d.revenue, icon: DollarSign },
+      { label: 'Total Deposit', value: money(p.totalDeposit), sub: `${money(t.totalDeposit)} all time`, delta: d.totalDeposit, icon: Wallet },
+      { label: 'Revenue (fee cut)', value: money(p.revenue), sub: `${money(t.revenue)} all time · withdraw fee %`, delta: d.revenue, icon: DollarSign },
       { label: 'Payouts', value: money(p.payouts), sub: `${money(t.payouts)} all time`, delta: d.payouts, icon: Wallet },
       { label: 'Referrals', value: fmt(p.referrals), sub: `${fmt(data.referralStats.total)} all time`, delta: d.referrals, icon: Share2 },
     ];
@@ -369,7 +371,8 @@ export function AdminAnalytics() {
             </div>
             <div className="flex flex-wrap gap-x-4 gap-y-1 mt-3 text-[11px] text-zinc-400">
               <span>Submissions <b className="text-white">{fmt(data.today.submissions)}</b></span>
-              <span>Revenue <b className="text-[#f3d37a]">{money(data.today.revenue)}</b></span>
+              <span>Total Deposit <b className="text-sky-300">{money(data.today.totalDeposit)}</b></span>
+              <span>Revenue (fee) <b className="text-[#f3d37a]">{money(data.today.revenue)}</b></span>
               <span>Payouts <b className="text-white">{money(data.today.payouts)}</b></span>
               <span>Referrals <b className="text-white">{fmt(data.today.referrals)}</b></span>
               <span>Pending review <b className="text-amber-300">{fmt(data.today.pendingReview)}</b></span>

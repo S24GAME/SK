@@ -170,6 +170,7 @@ export function createAdminRouter() {
           periodReferrals,
           userSeries,
           subSeries,
+          depositSeries,
           revenueSeries,
           topTasks,
           topUsers,
@@ -197,7 +198,9 @@ export function createAdminRouter() {
             rejected: sql<number>`count(*) filter (where ${submissions.status} = 'rejected')::int`,
           }).from(submissions),
           db.select({
-            revenue: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved'), 0)::float`,
+            totalDeposit: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved'), 0)::float`,
+            // Real revenue = only the percentage fee actually cut (withdraw fee). Deposits are NOT revenue.
+            revenue: sql<number>`coalesce((select sum(fee_amount) from withdrawals where status = 'approved'), 0)::float`,
             payouts: sql<number>`coalesce((select sum(net_amount) from withdrawals where status = 'approved'), 0)::float`,
             pendingDeposits: sql<number>`coalesce((select sum(amount) from deposits where status = 'pending'), 0)::float`,
             pendingWithdrawals: sql<number>`coalesce((select sum(amount) from withdrawals where status = 'pending'), 0)::float`,
@@ -217,8 +220,10 @@ export function createAdminRouter() {
             activeUsers: sql<number>`count(distinct ${submissions.userId}) filter (where ${submissions.createdAt} >= ${start})::int`,
           }).from(submissions),
           db.select({
-            revenueCurrent: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved' and created_at >= ${start}), 0)::float`,
-            revenuePrevious: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved' and created_at >= ${prevStart} and created_at < ${start}), 0)::float`,
+            depositsCurrent: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved' and created_at >= ${start}), 0)::float`,
+            depositsPrevious: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved' and created_at >= ${prevStart} and created_at < ${start}), 0)::float`,
+            revenueCurrent: sql<number>`coalesce((select sum(fee_amount) from withdrawals where status = 'approved' and created_at >= ${start}), 0)::float`,
+            revenuePrevious: sql<number>`coalesce((select sum(fee_amount) from withdrawals where status = 'approved' and created_at >= ${prevStart} and created_at < ${start}), 0)::float`,
             payoutsCurrent: sql<number>`coalesce((select sum(net_amount) from withdrawals where status = 'approved' and created_at >= ${start}), 0)::float`,
             payoutsPrevious: sql<number>`coalesce((select sum(net_amount) from withdrawals where status = 'approved' and created_at >= ${prevStart} and created_at < ${start}), 0)::float`,
           }).from(users).limit(1),
@@ -243,6 +248,12 @@ export function createAdminRouter() {
           }).from(deposits)
             .where(and(eq(deposits.status, 'approved'), gte(deposits.createdAt, start)))
             .groupBy(sql`date_trunc('day', ${deposits.createdAt})`),
+          db.select({
+            day: sql<string>`to_char(date_trunc('day', ${withdrawals.createdAt}), 'YYYY-MM-DD')`,
+            value: sql<number>`coalesce(sum(${withdrawals.feeAmount}), 0)::float`,
+          }).from(withdrawals)
+            .where(and(eq(withdrawals.status, 'approved'), gte(withdrawals.createdAt, start)))
+            .groupBy(sql`date_trunc('day', ${withdrawals.createdAt})`),
           db.select({
             id: tasks.id,
             title: tasks.title,
@@ -299,7 +310,8 @@ export function createAdminRouter() {
             submissions: sql<number>`(select count(*) from submissions where created_at >= ${todayStart})::int`,
             activeUsers: sql<number>`(select count(distinct user_id) from submissions where created_at >= ${todayStart})::int`,
             activeUsersYesterday: sql<number>`(select count(distinct user_id) from submissions where created_at >= ${yesterdayStart} and created_at < ${todayStart})::int`,
-            revenue: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved' and created_at >= ${todayStart}), 0)::float`,
+            totalDeposit: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved' and created_at >= ${todayStart}), 0)::float`,
+            revenue: sql<number>`coalesce((select sum(fee_amount) from withdrawals where status = 'approved' and created_at >= ${todayStart}), 0)::float`,
             payouts: sql<number>`coalesce((select sum(net_amount) from withdrawals where status = 'approved' and created_at >= ${todayStart}), 0)::float`,
             referrals: sql<number>`(select count(*) from referrals where created_at >= ${todayStart})::int`,
             pendingReview: sql<number>`(select count(*) from submissions where status = 'needs_review')::int`,
@@ -344,6 +356,7 @@ export function createAdminRouter() {
           new Map(rows.map((r) => [r.day, Number(r.value) || 0]));
         const uMap = toMap(userSeries);
         const sMap = toMap(subSeries);
+        const depMap = toMap(depositSeries);
         const rMap = toMap(revenueSeries);
         let cumulative = usersBeforeStart[0]?.count || 0;
         const series = Array.from({ length: days }, (_, i) => {
@@ -355,6 +368,7 @@ export function createAdminRouter() {
             date: key,
             newUsers: uMap.get(key) || 0,
             completions: sMap.get(key) || 0,
+            totalDeposit: Math.round((depMap.get(key) || 0) * 100) / 100,
             revenue: Math.round((rMap.get(key) || 0) * 100) / 100,
             cumulativeUsers: cumulative,
           };
@@ -368,6 +382,7 @@ export function createAdminRouter() {
         const cur = {
           newUsers: periodUsers[0]?.current || 0,
           completions: periodSubs[0]?.current || 0,
+          totalDeposit: Number((periodMoney[0]?.depositsCurrent || 0).toFixed(2)),
           revenue: Number((periodMoney[0]?.revenueCurrent || 0).toFixed(2)),
           payouts: Number((periodMoney[0]?.payoutsCurrent || 0).toFixed(2)),
           referrals: periodReferrals[0]?.current || 0,
@@ -375,6 +390,7 @@ export function createAdminRouter() {
         const prev = {
           newUsers: periodUsers[0]?.previous || 0,
           completions: periodSubs[0]?.previous || 0,
+          totalDeposit: Number((periodMoney[0]?.depositsPrevious || 0).toFixed(2)),
           revenue: Number((periodMoney[0]?.revenuePrevious || 0).toFixed(2)),
           payouts: Number((periodMoney[0]?.payoutsPrevious || 0).toFixed(2)),
           referrals: periodReferrals[0]?.previous || 0,
@@ -391,6 +407,7 @@ export function createAdminRouter() {
             approvedCompletions: subTotals[0]?.approved || 0,
             needsReview: subTotals[0]?.needsReview || 0,
             rejected: subTotals[0]?.rejected || 0,
+            totalDeposit: Number((moneyTotals[0]?.totalDeposit || 0).toFixed(2)),
             revenue: Number((moneyTotals[0]?.revenue || 0).toFixed(2)),
             payouts: Number((moneyTotals[0]?.payouts || 0).toFixed(2)),
             pendingDeposits: Number((moneyTotals[0]?.pendingDeposits || 0).toFixed(2)),
@@ -402,6 +419,7 @@ export function createAdminRouter() {
           deltaPct: {
             newUsers: pct(cur.newUsers, prev.newUsers),
             completions: pct(cur.completions, prev.completions),
+            totalDeposit: pct(cur.totalDeposit, prev.totalDeposit),
             revenue: pct(cur.revenue, prev.revenue),
             payouts: pct(cur.payouts, prev.payouts),
             referrals: pct(cur.referrals, prev.referrals),
@@ -421,6 +439,7 @@ export function createAdminRouter() {
             completions: ts?.completions || 0,
             submissions: ts?.submissions || 0,
             activeUsers: ts?.activeUsers || 0,
+            totalDeposit: Number((ts?.totalDeposit || 0).toFixed(2)),
             revenue: Number((ts?.revenue || 0).toFixed(2)),
             payouts: Number((ts?.payouts || 0).toFixed(2)),
             referrals: ts?.referrals || 0,
