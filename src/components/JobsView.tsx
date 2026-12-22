@@ -26,6 +26,7 @@ import { SuccessPopup, type PopupState } from './SuccessPopup';
 interface JobsViewProps {
   user: UserProfile | null;
   categories?: SocialCategoryItem[];
+  jobFeePercent?: number;
   initialTab?: 'post' | 'submissions' | 'posted';
   onRequireAuth: () => void;
   onRefresh: () => void;
@@ -53,7 +54,7 @@ interface PostedSubmissionRow {
   workerHonorScore: number;
 }
 
-export function JobsView({ user, categories, initialTab, onRequireAuth, onRefresh }: JobsViewProps) {
+export function JobsView({ user, categories, jobFeePercent = 10, initialTab, onRequireAuth, onRefresh }: JobsViewProps) {
   const [tab, setTab] = useState<'post' | 'submissions' | 'posted'>(initialTab || 'post');
   const [myJobs, setMyJobs] = useState<TaskItem[]>([]);
   const [loadingJobs, setLoadingJobs] = useState(false);
@@ -114,6 +115,8 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
 
   const computedBudget =
     (Number(rewardPerUser) || 0) * Math.max(0, Math.floor(Number(totalSlots) || 0));
+  const computedFee = (computedBudget * Math.max(0, jobFeePercent)) / 100;
+  const computedTotal = computedBudget + computedFee;
 
   const handlePlatformChange = (nextPlatform: string) => {
     setPlatform(nextPlatform);
@@ -341,8 +344,8 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
       return;
     }
 
-    if (publish && Number(user.walletBalance) < computedBudget) {
-      const balanceMsg = `Balance kom: Publish korte $${computedBudget.toFixed(2)} USD lagbe, kintu tomar wallet balance $${Number(user.walletBalance).toFixed(2)} USD. Slots komao, reward komao, ba Wallet theke Deposit koro — othoba Save Draft kore rakho.`;
+    if (publish && Number(user.walletBalance) < computedTotal) {
+      const balanceMsg = `Balance kom: Publish korte $${computedTotal.toFixed(2)} USD lagbe (budget $${computedBudget.toFixed(2)} + platform fee ${jobFeePercent}% $${computedFee.toFixed(2)}), kintu tomar wallet balance $${Number(user.walletBalance).toFixed(2)} USD. Slots komao, reward komao, ba Wallet theke Deposit koro — othoba Save Draft kore rakho.`;
       setError(balanceMsg);
       setPopup({ variant: 'error', title: 'Balance Kom', message: balanceMsg, amount: `$${Number(user.walletBalance).toFixed(2)} USD` });
       return;
@@ -403,7 +406,7 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
             variant: 'success',
             title: 'Job Posted Successfully! 🎉',
             message: 'Tomar job live hoye geche. Budget wallet theke deducted hoye campaign escrow te reserved ache. Worker proof ashle Jobs I Posted theke review korte parba.',
-            amount: `$${computedBudget.toFixed(2)} USD`,
+            amount: `$${computedTotal.toFixed(2)} USD`,
             primaryLabel: 'View My Job',
           });
         }
@@ -439,8 +442,8 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
         setSuccess(
           publish
             ? data.job?.status === 'pending_approval'
-              ? `Task submitted for admin approval! $${computedBudget.toFixed(2)} USD reserved from wallet.`
-              : `Task published live! $${computedBudget.toFixed(2)} USD deducted into campaign escrow.`
+              ? `Task submitted for admin approval! $${computedTotal.toFixed(2)} USD deducted (budget + platform fee).`
+              : `Task published live! $${computedTotal.toFixed(2)} USD deducted (budget escrow + platform fee).`
             : 'Saved to My Jobs as Draft.',
         );
         if (publish) {
@@ -451,7 +454,7 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
               data.job?.status === 'pending_approval'
                 ? 'Job Admin approval er jonno submit hoyeche. Budget wallet theke reserved ache.'
                 : 'Tomar job live hoye geche. Budget wallet theke deducted hoye campaign escrow te reserved ache. Worker proof ashle Jobs I Posted theke review korte parba.',
-            amount: `$${computedBudget.toFixed(2)} USD`,
+            amount: `$${computedTotal.toFixed(2)} USD`,
             primaryLabel: 'View My Job',
           });
         }
@@ -834,16 +837,19 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
 
           <div className="glass-card-subtle rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <p className="text-xs text-emerald-300/75">Total Budget (Deducted from USD Wallet)</p>
+              <p className="text-xs text-emerald-300/75">Total Deducted from USD Wallet</p>
               <p className="font-mono-num text-2xl font-bold text-[#F3D37A]">
-                ${computedBudget.toFixed(2)} USD
+                ${computedTotal.toFixed(2)} USD
+              </p>
+              <p className="text-xs text-emerald-200/80 mt-1">
+                Worker budget ${computedBudget.toFixed(2)} + Platform fee {jobFeePercent}% ${computedFee.toFixed(2)}
               </p>
               <p className="text-xs text-emerald-200/80 mt-1">
                 Wallet balance: ${user ? Number(user.walletBalance).toFixed(2) : '0.00'} USD
               </p>
-              {user && Number(user.walletBalance) < computedBudget && (
+              {user && Number(user.walletBalance) < computedTotal && (
                 <p className="text-xs font-semibold text-red-300 mt-1">
-                  Balance kom — aro ${(computedBudget - Number(user.walletBalance)).toFixed(2)} USD
+                  Balance kom — aro ${(computedTotal - Number(user.walletBalance)).toFixed(2)} USD
                   lagbe. Slots/reward komao ba Deposit koro.
                 </p>
               )}
@@ -864,7 +870,7 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
                 className="min-h-[44px] px-5 rounded-xl gold-gradient-btn text-xs font-semibold flex items-center gap-2 whitespace-nowrap"
               >
                 {busy && <Loader2 size={15} className="animate-spin" />}
-                <span>Publish & Deduct ${computedBudget.toFixed(2)}</span>
+                <span>Publish & Deduct ${computedTotal.toFixed(2)}</span>
               </button>
             </div>
           </div>

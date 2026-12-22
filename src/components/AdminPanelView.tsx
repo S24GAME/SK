@@ -230,6 +230,7 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
   const [newPmType, setNewPmType] = useState('crypto');
   const [newPmAddress, setNewPmAddress] = useState('');
   const [newPmQr, setNewPmQr] = useState('');
+  const [editingPmId, setEditingPmId] = useState<number | null>(null);
 
   const [notifTitle, setNotifTitle] = useState('');
   const [notifBody, setNotifBody] = useState('');
@@ -1878,13 +1879,34 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <p className="text-sm font-semibold text-white">
-                      {m.name} ({m.type})
+                      {m.name} ({m.type}){m.isEnabled ? '' : ' · Disabled'}
+                    </p>
+                    <p className="text-[11px] text-emerald-200/70">
+                      {m.supportsDeposit ? 'Deposit ✓' : 'Deposit ✗'} · {m.supportsWithdraw ? 'Withdraw ✓' : 'Withdraw ✗'}
                     </p>
                     <p className="font-mono-num text-xs text-emerald-300/80 break-all">
                       {m.accountAddress}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingPmId(editingPmId === m.id ? null : m.id)}
+                      className="min-h-[34px] px-3 rounded-lg gold-gradient-btn text-xs font-semibold"
+                    >
+                      {editingPmId === m.id ? 'Close Edit' : 'Edit'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm(`Delete payment method "${m.name}"? Deposit/withdraw theke eta chole jabe.`)) {
+                          adminMutation(`/api/admin/payment-methods/${m.id}`, 'DELETE', undefined, `${m.name} deleted`);
+                        }
+                      }}
+                      className="min-h-[34px] px-3 rounded-lg border border-red-400/50 bg-red-950/50 text-xs font-semibold text-red-200"
+                    >
+                      Delete
+                    </button>
                     <button
                       type="button"
                       onClick={() =>
@@ -1901,6 +1923,44 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                     </button>
                   </div>
                 </div>
+                {editingPmId === m.id && (
+                  <div className="space-y-2 rounded-xl border border-emerald-500/20 bg-black/20 p-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                      {([
+                        ['name', 'Method Name', 'text'],
+                        ['accountAddress', 'Number / Address', 'text'],
+                        ['accountName', 'Account Name', 'text'],
+                        ['qrCodeUrl', 'QR Code URL', 'url'],
+                        ['instructions', 'Instructions', 'text'],
+                      ] as const).map(([key, label, inputType]) => (
+                        <div key={key}>
+                          <label className="block text-emerald-200 mb-1">{label}</label>
+                          <input type={inputType} value={String(m[key] ?? '')} onChange={(e) => setMethodsList((list) => list.map((x) => x.id === m.id ? { ...x, [key]: e.target.value } : x))} className="w-full min-h-[36px] px-2 rounded-lg bg-[#06130E] border border-emerald-500/20 text-white" />
+                        </div>
+                      ))}
+                      <div>
+                        <label className="block text-emerald-200 mb-1">Type</label>
+                        <select value={m.type} onChange={(e) => setMethodsList((list) => list.map((x) => x.id === m.id ? { ...x, type: e.target.value } : x))} className="w-full min-h-[36px] px-2 rounded-lg bg-[#06130E] border border-emerald-500/20 text-white">
+                          <option value="mobile_banking">Mobile Banking</option>
+                          <option value="crypto">Crypto</option>
+                          <option value="bank">Bank Transfer</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-4 text-xs text-emerald-100">
+                      {([
+                        ['supportsDeposit', 'Deposit method'],
+                        ['supportsWithdraw', 'Withdraw method'],
+                        ['isEnabled', 'Active'],
+                      ] as const).map(([key, label]) => (
+                        <label key={key} className="flex items-center gap-2 cursor-pointer">
+                          <input type="checkbox" checked={Boolean(m[key])} onChange={(e) => setMethodsList((list) => list.map((x) => x.id === m.id ? { ...x, [key]: e.target.checked } : x))} />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className="grid grid-cols-3 gap-2 text-[11px]">
                   {([['minDeposit','Min Deposit ($)'],['minWithdraw','Min Withdraw ($)'],['feePercent','Fee (%)']] as const).map(([key,label]) => (
                     <div key={key}>
@@ -1909,7 +1969,7 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                     </div>
                   ))}
                 </div>
-                <button type="button" onClick={() => adminMutation(`/api/admin/payment-methods/${m.id}`, 'PATCH', { minDeposit: m.minDeposit, minWithdraw: m.minWithdraw, feePercent: m.feePercent }, `${m.name} prices saved!`)} className="min-h-[34px] px-3 rounded-lg gold-gradient-btn text-xs font-semibold">Save Prices</button>
+                <button type="button" onClick={() => adminMutation(`/api/admin/payment-methods/${m.id}`, 'PATCH', { name: m.name, type: m.type, accountAddress: m.accountAddress, accountName: m.accountName, qrCodeUrl: m.qrCodeUrl, instructions: m.instructions, supportsDeposit: m.supportsDeposit, supportsWithdraw: m.supportsWithdraw, isEnabled: m.isEnabled, minDeposit: m.minDeposit, minWithdraw: m.minWithdraw, feePercent: m.feePercent }, `${m.name} saved live!`)} className="min-h-[34px] px-3 rounded-lg gold-gradient-btn text-xs font-semibold">Save Changes</button>
               </div>
             ))}
           </div>
@@ -2050,6 +2110,7 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
               ['minWithdrawAmount', 'Global Min Withdraw ($)', 0, '0.5'],
               ['minDepositAmount', 'Global Min Deposit ($)', 0, '0.5'],
               ['withdrawFeePercent', 'Global Withdraw Fee (%)', 1.5, '0.1'],
+              ['jobFeePercent', 'Post Job / Task Fee Tax (%)', 10, '0.1'],
               ['minTaskReward', 'Min Task Reward / Worker ($)', 0.05, '0.01'],
               ['defaultTaskReward', 'Default Task Reward ($)', 0.1, '0.01'],
               ['maxTaskSlots', 'Max Task Slots', 10000, '1'],

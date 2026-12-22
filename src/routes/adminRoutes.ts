@@ -199,8 +199,8 @@ export function createAdminRouter() {
           }).from(submissions),
           db.select({
             totalDeposit: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved'), 0)::float`,
-            // Real revenue = only the percentage fee actually cut (withdraw fee). Deposits are NOT revenue.
-            revenue: sql<number>`coalesce((select sum(fee_amount) from withdrawals where status = 'approved'), 0)::float`,
+            // Real revenue = only percentage fees actually cut: post-job/task platform fee + withdraw fee. Deposits are NOT revenue.
+            revenue: sql<number>`(coalesce((select sum(fee_amount) from withdrawals where status = 'approved'), 0) + coalesce((select sum(-amount) from transactions where type = 'platform_fee'), 0))::float`,
             payouts: sql<number>`coalesce((select sum(net_amount) from withdrawals where status = 'approved'), 0)::float`,
             pendingDeposits: sql<number>`coalesce((select sum(amount) from deposits where status = 'pending'), 0)::float`,
             pendingWithdrawals: sql<number>`coalesce((select sum(amount) from withdrawals where status = 'pending'), 0)::float`,
@@ -222,8 +222,8 @@ export function createAdminRouter() {
           db.select({
             depositsCurrent: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved' and created_at >= ${start}), 0)::float`,
             depositsPrevious: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved' and created_at >= ${prevStart} and created_at < ${start}), 0)::float`,
-            revenueCurrent: sql<number>`coalesce((select sum(fee_amount) from withdrawals where status = 'approved' and created_at >= ${start}), 0)::float`,
-            revenuePrevious: sql<number>`coalesce((select sum(fee_amount) from withdrawals where status = 'approved' and created_at >= ${prevStart} and created_at < ${start}), 0)::float`,
+            revenueCurrent: sql<number>`(coalesce((select sum(fee_amount) from withdrawals where status = 'approved' and created_at >= ${start}), 0) + coalesce((select sum(-amount) from transactions where type = 'platform_fee' and created_at >= ${start}), 0))::float`,
+            revenuePrevious: sql<number>`(coalesce((select sum(fee_amount) from withdrawals where status = 'approved' and created_at >= ${prevStart} and created_at < ${start}), 0) + coalesce((select sum(-amount) from transactions where type = 'platform_fee' and created_at >= ${prevStart} and created_at < ${start}), 0))::float`,
             payoutsCurrent: sql<number>`coalesce((select sum(net_amount) from withdrawals where status = 'approved' and created_at >= ${start}), 0)::float`,
             payoutsPrevious: sql<number>`coalesce((select sum(net_amount) from withdrawals where status = 'approved' and created_at >= ${prevStart} and created_at < ${start}), 0)::float`,
           }).from(users).limit(1),
@@ -249,11 +249,10 @@ export function createAdminRouter() {
             .where(and(eq(deposits.status, 'approved'), gte(deposits.createdAt, start)))
             .groupBy(sql`date_trunc('day', ${deposits.createdAt})`),
           db.select({
-            day: sql<string>`to_char(date_trunc('day', ${withdrawals.createdAt}), 'YYYY-MM-DD')`,
-            value: sql<number>`coalesce(sum(${withdrawals.feeAmount}), 0)::float`,
-          }).from(withdrawals)
-            .where(and(eq(withdrawals.status, 'approved'), gte(withdrawals.createdAt, start)))
-            .groupBy(sql`date_trunc('day', ${withdrawals.createdAt})`),
+            day: sql<string>`to_char(day, 'YYYY-MM-DD')`,
+            value: sql<number>`coalesce(sum(v), 0)::float`,
+          }).from(sql`(select date_trunc('day', created_at) as day, fee_amount as v from withdrawals where status = 'approved' and created_at >= ${start} union all select date_trunc('day', created_at) as day, -amount as v from transactions where type = 'platform_fee' and created_at >= ${start}) as fee_rows`)
+            .groupBy(sql`day`),
           db.select({
             id: tasks.id,
             title: tasks.title,
@@ -311,7 +310,7 @@ export function createAdminRouter() {
             activeUsers: sql<number>`(select count(distinct user_id) from submissions where created_at >= ${todayStart})::int`,
             activeUsersYesterday: sql<number>`(select count(distinct user_id) from submissions where created_at >= ${yesterdayStart} and created_at < ${todayStart})::int`,
             totalDeposit: sql<number>`coalesce((select sum(amount) from deposits where status = 'approved' and created_at >= ${todayStart}), 0)::float`,
-            revenue: sql<number>`coalesce((select sum(fee_amount) from withdrawals where status = 'approved' and created_at >= ${todayStart}), 0)::float`,
+            revenue: sql<number>`(coalesce((select sum(fee_amount) from withdrawals where status = 'approved' and created_at >= ${todayStart}), 0) + coalesce((select sum(-amount) from transactions where type = 'platform_fee' and created_at >= ${todayStart}), 0))::float`,
             payouts: sql<number>`coalesce((select sum(net_amount) from withdrawals where status = 'approved' and created_at >= ${todayStart}), 0)::float`,
             referrals: sql<number>`(select count(*) from referrals where created_at >= ${todayStart})::int`,
             pendingReview: sql<number>`(select count(*) from submissions where status = 'needs_review')::int`,
@@ -1531,7 +1530,7 @@ export function createAdminRouter() {
   // Payment Methods & Deposit Address / QR Manager
   router.get('/payment-methods', requirePermission('payments:manage'), async (_req, res) => {
     try {
-      const rows = await db.select().from(paymentMethods).orderBy(paymentMethods.id);
+      const rows = await db.select().from(paymentMethods).where(sql`${paymentMethods.name} not like '% [deleted]'`).orderBy(paymentMethods.id);
       res.json({ paymentMethods: rows });
     } catch (error) {
       console.error('Admin payment methods error:', error);
@@ -1588,6 +1587,10 @@ export function createAdminRouter() {
         const [updated] = await db
           .update(paymentMethods)
           .set({
+            ...(body.name !== undefined && body.name.trim() ? { name: body.name.trim() } : {}),
+            ...(body.type !== undefined && body.type ? { type: body.type } : {}),
+            ...(body.supportsDeposit !== undefined ? { supportsDeposit: Boolean(body.supportsDeposit) } : {}),
+            ...(body.supportsWithdraw !== undefined ? { supportsWithdraw: Boolean(body.supportsWithdraw) } : {}),
             ...(body.accountAddress !== undefined ? { accountAddress: body.accountAddress } : {}),
             ...(body.accountName !== undefined ? { accountName: body.accountName } : {}),
             ...(body.qrCodeUrl !== undefined ? { qrCodeUrl: body.qrCodeUrl } : {}),
@@ -1621,15 +1624,26 @@ export function createAdminRouter() {
     async (req: AuthRequest, res) => {
       try {
         const id = Number(req.params['id']);
-        await db
-          .update(paymentMethods)
-          .set({ isEnabled: false, updatedAt: new Date() })
-          .where(eq(paymentMethods.id, id));
-        await logAdminAction(req, 'DISABLE_PAYMENT_METHOD', 'payment_method', id, {});
+        const [method] = await db.select().from(paymentMethods).where(eq(paymentMethods.id, id)).limit(1);
+        if (!method) { res.status(404).json({ error: 'Payment method not found.' }); return; }
+        const refs = await db.select({
+          c: sql<number>`((select count(*) from deposits where payment_method_id = ${id}) + (select count(*) from withdrawals where payment_method_id = ${id}))::int`,
+        }).from(users).limit(1);
+        if ((refs[0]?.c || 0) === 0) {
+          await db.delete(paymentMethods).where(eq(paymentMethods.id, id));
+        } else {
+          // History exists: keep records safe, hide method everywhere.
+          await db.update(paymentMethods).set({
+            isEnabled: false, supportsDeposit: false, supportsWithdraw: false,
+            name: method.name.endsWith(' [deleted]') ? method.name : `${method.name} [deleted]`,
+            updatedAt: new Date(),
+          }).where(eq(paymentMethods.id, id));
+        }
+        await logAdminAction(req, 'DELETE_PAYMENT_METHOD', 'payment_method', id, { name: method.name });
         res.json({ ok: true });
       } catch (error) {
         console.error('Delete payment method error:', error);
-        res.status(500).json({ error: 'Failed to disable payment method.' });
+        res.status(500).json({ error: 'Failed to delete payment method.' });
       }
     },
   );
@@ -1798,6 +1812,7 @@ export function createAdminRouter() {
         ...(incoming.minDepositAmount !== undefined ? { minDepositAmount: num(incoming.minDepositAmount, 0, 1000000, current.minDepositAmount ?? 0) } : {}),
         ...(incoming.useGlobalWithdrawFee !== undefined ? { useGlobalWithdrawFee: Boolean(incoming.useGlobalWithdrawFee) } : {}),
         ...(incoming.withdrawFeePercent !== undefined ? { withdrawFeePercent: num(incoming.withdrawFeePercent, 0, 100, current.withdrawFeePercent ?? 1.5) } : {}),
+        ...(incoming.jobFeePercent !== undefined ? { jobFeePercent: num(incoming.jobFeePercent, 0, 100, current.jobFeePercent ?? 10) } : {}),
         ...(incoming.minTaskReward !== undefined ? { minTaskReward: num(incoming.minTaskReward, 0, 100000, current.minTaskReward ?? 0.05) } : {}),
         ...(incoming.defaultTaskReward !== undefined ? { defaultTaskReward: num(incoming.defaultTaskReward, 0, 100000, current.defaultTaskReward ?? 0.1) } : {}),
         ...(incoming.maxTaskSlots !== undefined ? { maxTaskSlots: Math.floor(num(incoming.maxTaskSlots, 1, 1000000, current.maxTaskSlots ?? 10000)) } : {}),

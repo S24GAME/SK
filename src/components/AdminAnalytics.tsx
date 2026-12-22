@@ -256,7 +256,7 @@ export function AdminAnalytics() {
       { label: 'Active tasks', value: fmt(t.activeTasks), sub: `${fmt(t.totalTasks)} total tasks`, delta: undefined as number | undefined, icon: ListTodo },
       { label: 'Completions', value: fmt(p.completions), sub: `${fmt(t.approvedCompletions)} all time`, delta: d.completions, icon: CheckCircle2 },
       { label: 'Total Deposit', value: money(p.totalDeposit), sub: `${money(t.totalDeposit)} all time`, delta: d.totalDeposit, icon: Wallet },
-      { label: 'Revenue (fee cut)', value: money(p.revenue), sub: `${money(t.revenue)} all time · withdraw fee %`, delta: d.revenue, icon: DollarSign },
+      { label: 'Revenue (fee cut)', value: money(p.revenue), sub: `${money(t.revenue)} all time · job fee + withdraw fee`, delta: d.revenue, icon: DollarSign },
       { label: 'Payouts', value: money(p.payouts), sub: `${money(t.payouts)} all time`, delta: d.payouts, icon: Wallet },
       { label: 'Referrals', value: fmt(p.referrals), sub: `${fmt(data.referralStats.total)} all time`, delta: d.referrals, icon: Share2 },
     ];

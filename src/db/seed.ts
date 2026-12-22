@@ -24,6 +24,7 @@ export const DEFAULT_SETTINGS = {
   minDepositAmount: 0,
   useGlobalWithdrawFee: false,
   withdrawFeePercent: 1.5,
+  jobFeePercent: 10,
   minTaskReward: 0.05,
   defaultTaskReward: 0.1,
   maxTaskSlots: 10000,

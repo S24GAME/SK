@@ -222,6 +222,7 @@ export interface BootstrapPayload {
     minDepositAmount?: number;
     useGlobalWithdrawFee?: boolean;
     withdrawFeePercent?: number;
+    jobFeePercent?: number;
     minTaskReward?: number;
     defaultTaskReward?: number;
     maxTaskSlots?: number;

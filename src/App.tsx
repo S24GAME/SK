@@ -484,6 +484,7 @@ export default function App() {
             initialTab={jobsInitialTab}
             user={user}
             categories={bootstrap.socialCategories}
+            jobFeePercent={bootstrap.settings.jobFeePercent ?? 10}
             onRequireAuth={() => setShowAuthModal(true)}
             onRefresh={() => {
               loadBootstrap();

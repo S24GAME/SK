@@ -296,6 +296,7 @@ export function createUserRouter() {
           minDepositAmount: settings.minDepositAmount ?? 0,
           useGlobalWithdrawFee: settings.useGlobalWithdrawFee ?? false,
           withdrawFeePercent: settings.withdrawFeePercent ?? 1.5,
+          jobFeePercent: settings.jobFeePercent ?? 10,
           minTaskReward: settings.minTaskReward ?? 0.05,
           defaultTaskReward: settings.defaultTaskReward ?? 0.1,
           maxTaskSlots: settings.maxTaskSlots ?? 10000,
@@ -1115,20 +1116,23 @@ export function createUserRouter() {
 
       const publishStatus = settings.requireAdminApprovalForJobs ? 'pending_approval' : 'active';
       const totalBudget = Number((reward * slots).toFixed(4));
+      const jobFeePercent = Math.min(100, Math.max(0, Number(settings.jobFeePercent ?? 10) || 0));
+      const platformFee = publish ? Number(((totalBudget * jobFeePercent) / 100).toFixed(4)) : 0;
+      const totalCharge = Number((totalBudget + platformFee).toFixed(4));
 
       const created = await db.transaction(async (tx) => {
         const [u] = await tx.select().from(users).where(eq(users.id, req.dbUser!.id)).limit(1);
         if (!u) throw new Error('User not found');
 
         if (publish) {
-          if (Number(u.walletBalance) < totalBudget) {
+          if (Number(u.walletBalance) < totalCharge) {
             throw new Error(
-              `INSUFFICIENT_BALANCE: Need $${totalBudget.toFixed(2)} USD to publish, but wallet balance is $${Number(u.walletBalance).toFixed(2)} USD.`,
+              `INSUFFICIENT_BALANCE: Need $${totalCharge.toFixed(2)} USD to publish (budget $${totalBudget.toFixed(2)} + platform fee ${jobFeePercent}% $${platformFee.toFixed(2)}), but wallet balance is $${Number(u.walletBalance).toFixed(2)} USD.`,
             );
           }
 
           const balBefore = Number(u.walletBalance);
-          const balAfter = Number((balBefore - totalBudget).toFixed(4));
+          const balAfter = Number((balBefore - totalCharge).toFixed(4));
           await tx
             .update(users)
             .set({
@@ -1176,11 +1180,23 @@ export function createUserRouter() {
             type: 'job_reserve',
             amount: -totalBudget,
             balanceBefore: balBefore,
-            balanceAfter: balAfter,
+            balanceAfter: Number((balBefore - totalBudget).toFixed(4)),
             referenceType: 'job',
             referenceId: String(job.id),
             description: `USD escrow reserved for "${job.title}" (${slots} workers)`,
           });
+          if (platformFee > 0) {
+            await tx.insert(transactions).values({
+              userId: u.id,
+              type: 'platform_fee',
+              amount: -platformFee,
+              balanceBefore: Number((balBefore - totalBudget).toFixed(4)),
+              balanceAfter: balAfter,
+              referenceType: 'job',
+              referenceId: String(job.id),
+              description: `Platform fee ${jobFeePercent}% for job "${job.title}"`,
+            });
+          }
 
           return job;
         } else {
@@ -1220,7 +1236,7 @@ export function createUserRouter() {
         }
       });
 
-      res.json({ job: created });
+      res.json({ job: created, platformFee, totalCharged: publish ? totalCharge : 0 });
     } catch (error) {
       if (error instanceof Error && error.message.startsWith('INSUFFICIENT_BALANCE:')) {
         res.status(400).json({ error: error.message.replace('INSUFFICIENT_BALANCE: ', '') });
@@ -1311,13 +1327,17 @@ export function createUserRouter() {
           if (job.status !== 'draft') throw new Error('ALREADY_PUBLISHED');
           const [u] = await tx.select().from(users).where(eq(users.id, req.dbUser!.id)).limit(1);
           const totalBudget = Number((job.reward * job.totalSlots).toFixed(4));
-          if (Number(u.walletBalance) < totalBudget) {
+          const feeSettings = await getPlatformSettings();
+          const jobFeePercent = Math.min(100, Math.max(0, Number(feeSettings.jobFeePercent ?? 10) || 0));
+          const platformFee = Number(((totalBudget * jobFeePercent) / 100).toFixed(4));
+          const totalCharge = Number((totalBudget + platformFee).toFixed(4));
+          if (Number(u.walletBalance) < totalCharge) {
             throw new Error(
-              `INSUFFICIENT_BALANCE: Need $${totalBudget.toFixed(2)} to publish draft.`,
+              `INSUFFICIENT_BALANCE: Need $${totalCharge.toFixed(2)} to publish draft (budget $${totalBudget.toFixed(2)} + platform fee ${jobFeePercent}% $${platformFee.toFixed(2)}).`,
             );
           }
           const balBefore = Number(u.walletBalance);
-          const balAfter = Number((balBefore - totalBudget).toFixed(4));
+          const balAfter = Number((balBefore - totalCharge).toFixed(4));
           await tx
             .update(users)
             .set({
@@ -1331,11 +1351,23 @@ export function createUserRouter() {
             type: 'job_reserve',
             amount: -totalBudget,
             balanceBefore: balBefore,
-            balanceAfter: balAfter,
+            balanceAfter: Number((balBefore - totalBudget).toFixed(4)),
             referenceType: 'job',
             referenceId: String(job.id),
             description: `Published draft job "${job.title}"`,
           });
+          if (platformFee > 0) {
+            await tx.insert(transactions).values({
+              userId: u.id,
+              type: 'platform_fee',
+              amount: -platformFee,
+              balanceBefore: Number((balBefore - totalBudget).toFixed(4)),
+              balanceAfter: balAfter,
+              referenceType: 'job',
+              referenceId: String(job.id),
+              description: `Platform fee ${jobFeePercent}% for job "${job.title}"`,
+            });
+          }
           const settings = await getPlatformSettings();
           const [resJob] = await tx
             .update(tasks)
