@@ -1071,12 +1071,19 @@ export function createUserRouter() {
       const cleanTarget = (targetUrl || '').trim();
       const cleanHandle = deriveTargetHandle(targetHandle, cleanTarget);
       const cleanTitle = (title || `${cleanPlatform} ${cleanTaskType} — ${cleanHandle}`).trim();
-      const cleanDesc = (description || instructions || '').trim();
+      const rawDesc = (description || instructions || '').trim();
+      // Never silently block publishing for short instructions: complete them.
+      const cleanDesc =
+        rawDesc.length >= 10
+          ? rawDesc
+          : `${rawDesc} ${cleanPlatform} ${cleanTaskType} task${
+              cleanHandle ? ` for ${cleanHandle}` : ''
+            }. Complete the task exactly as instructed and submit clear proof.`.trim();
       const reward = Number(rewardPerUser);
       const slots = Math.floor(Number(totalSlots));
 
-      if (cleanTitle.length < 4 || cleanDesc.length < 10) {
-        res.status(400).json({ error: 'Provide a valid task title and instructions (min 10 chars).' });
+      if (cleanTitle.length < 4) {
+        res.status(400).json({ error: 'Provide a valid task title (min 4 chars) or a target handle/URL.' });
         return;
       }
       const cleanMediaImage = (mediaImageUrl || '').trim().slice(0, 500);
@@ -1220,7 +1227,9 @@ export function createUserRouter() {
         return;
       }
       console.error('Create job error:', error);
-      res.status(500).json({ error: 'Failed to create job.' });
+      res.status(500).json({
+        error: `Job publish failed: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown server error'}. Balance deducted hoy nai — abar try koro ba Admin ke janao.`,
+      });
     }
   });
 
@@ -1429,7 +1438,9 @@ export function createUserRouter() {
         return;
       }
       console.error('Update job error:', error);
-      res.status(500).json({ error: 'Failed to update job.' });
+      res.status(500).json({
+        error: `Job publish/update failed: ${msg.slice(0, 200)}. Balance deducted hoy nai — abar try koro ba Admin ke janao.`,
+      });
     }
   });
 

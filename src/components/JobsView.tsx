@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Edit3,
@@ -35,6 +35,14 @@ interface MySubmissionRow {
   taskTitle: string;
   taskPlatform: string;
   taskReward: number;
+}
+
+async function parseJsonSafe(res: Response): Promise<any> {
+  try {
+    return await res.json();
+  } catch {
+    return { error: `Server error (${res.status}). Please try again in a moment.` };
+  }
 }
 
 interface PostedSubmissionRow {
@@ -80,6 +88,16 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const bannerRef = useRef<HTMLDivElement | null>(null);
+
+  // The form is long and Publish sits at the bottom, so an error banner at
+  // the top is off-screen in the Mini App — publishing looked like it did
+  // nothing. Always scroll the result message into view.
+  useEffect(() => {
+    if (error || success) {
+      bannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [error, success]);
 
   const platformTaskTypes = SOCIAL_TASK_TYPES_BY_PLATFORM[platform] || ['Follow', 'Like', 'Comment', 'Share'];
   const activeCategories =
@@ -299,9 +317,31 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
     setError('');
     setSuccess('');
 
+    // Short/empty instructions used to be rejected by the server with the
+    // error shown off-screen. Complete them automatically instead.
+    const effectiveDescription =
+      description.trim().length >= 10
+        ? description.trim()
+        : `${description.trim()} ${platform} ${taskType} task${
+            targetHandle ? ` for ${targetHandle}` : ''
+          }. Complete the task exactly as instructed and submit clear proof.`.trim();
+
+    if (!targetUrl.trim() && !mediaVideoUrl.trim() && !mediaImageUrl.trim()) {
+      setError('Add a Page / Channel / Video URL, or attach a video/image for workers, then Publish again.');
+      return;
+    }
+    if (!(Number(rewardPerUser) >= 0.05)) {
+      setError('Reward per worker must be at least $0.05 USD.');
+      return;
+    }
+    if (!(Math.floor(Number(totalSlots)) >= 1)) {
+      setError('Total Workers (Slots) must be at least 1.');
+      return;
+    }
+
     if (publish && Number(user.walletBalance) < computedBudget) {
       setError(
-        `Insufficient USD wallet balance: Campaign requires $${computedBudget.toFixed(2)} USD, but your balance is $${Number(user.walletBalance).toFixed(2)} USD. Deposit funds or save as draft.`,
+        `Balance kom: Publish korte $${computedBudget.toFixed(2)} USD lagbe, kintu tomar wallet balance $${Number(user.walletBalance).toFixed(2)} USD. Slots komao, reward komao, ba Wallet theke Deposit koro — othoba Save Draft kore rakho.`,
       );
       return;
     }
@@ -314,13 +354,13 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
           const editRes = await authFetch(`/api/jobs/${editingJobId}`, {
             method: 'PATCH',
             body: JSON.stringify({
-              action: 'edit', title, description,
+              action: 'edit', title, description: effectiveDescription,
               rewardPerUser: Number(rewardPerUser), totalSlots: Number(totalSlots),
               country, language, deadline, platform, taskType, targetHandle,
               targetUrl, category, proofType, mediaImageUrl, mediaVideoUrl,
             }),
           });
-          const editData = await editRes.json();
+          const editData = await parseJsonSafe(editRes);
           if (!editRes.ok) {
             setError(editData.error || 'Failed to update draft.');
             setBusy(false);
@@ -332,7 +372,7 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
           body: JSON.stringify({
             action: publish ? 'publish' : 'edit',
             title,
-            description,
+            description: effectiveDescription,
             rewardPerUser: Number(rewardPerUser),
             totalSlots: Number(totalSlots),
             country,
@@ -348,7 +388,7 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
             mediaVideoUrl,
           }),
         });
-        const data = await res.json();
+        const data = await parseJsonSafe(res);
         if (!res.ok) {
           setError(data.error || 'Failed to update draft.');
           return;
@@ -359,8 +399,8 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
           method: 'POST',
           body: JSON.stringify({
             title: title.trim() || `${platform} ${taskType} — ${targetHandle || targetUrl}`,
-            description,
-            instructions: description,
+            description: effectiveDescription,
+            instructions: effectiveDescription,
             platform,
             taskType,
             targetHandle,
@@ -377,7 +417,7 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
             publish,
           }),
         });
-        const data = await res.json();
+        const data = await parseJsonSafe(res);
         if (!res.ok) {
           setError(data.error || 'Failed to create task campaign.');
           return;
@@ -480,15 +520,15 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
         </div>
       </div>
 
-      {error && (
-        <div className="p-3.5 rounded-xl border border-red-400/35 bg-red-950/40 text-red-200 text-xs flex items-start gap-2">
+      {tab !== 'post' && error && (
+        <div ref={bannerRef} className="p-3.5 rounded-xl border border-red-400/35 bg-red-950/40 text-red-200 text-xs flex items-start gap-2">
           <AlertTriangle size={16} className="shrink-0 mt-0.5 text-red-300" />
           <span>{error}</span>
         </div>
       )}
 
-      {success && (
-        <div className="p-3.5 rounded-xl border border-emerald-400/35 bg-emerald-950/40 text-emerald-200 text-xs">
+      {tab !== 'post' && success && (
+        <div ref={bannerRef} className="p-3.5 rounded-xl border border-emerald-400/35 bg-emerald-950/40 text-emerald-200 text-xs">
           {success}
         </div>
       )}
@@ -580,7 +620,7 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Explain exact steps to complete this task and what proof screenshot/URL is required..."
+                placeholder="Explain exact steps to complete this task and what proof screenshot/URL is required... (short likhleo cholbe)"
                 className="w-full p-3.5 rounded-xl bg-[#06130E] border border-emerald-500/25 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
               />
             </div>
@@ -746,12 +786,33 @@ export function JobsView({ user, categories, initialTab, onRequireAuth, onRefres
             </div>
           </div>
 
+          {error && (
+            <div ref={bannerRef} className="p-3.5 rounded-xl border border-red-400/50 bg-red-950/60 text-red-100 text-sm font-medium flex items-start gap-2">
+              <AlertTriangle size={18} className="shrink-0 mt-0.5 text-red-300" />
+              <span>{error}</span>
+            </div>
+          )}
+          {success && (
+            <div ref={bannerRef} className="p-3.5 rounded-xl border border-emerald-400/50 bg-emerald-950/60 text-emerald-100 text-sm font-medium">
+              {success}
+            </div>
+          )}
+
           <div className="glass-card-subtle rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <p className="text-xs text-emerald-300/75">Total Budget (Deducted from USD Wallet)</p>
               <p className="font-mono-num text-2xl font-bold text-[#F3D37A]">
                 ${computedBudget.toFixed(2)} USD
               </p>
+              <p className="text-xs text-emerald-200/80 mt-1">
+                Wallet balance: ${user ? Number(user.walletBalance).toFixed(2) : '0.00'} USD
+              </p>
+              {user && Number(user.walletBalance) < computedBudget && (
+                <p className="text-xs font-semibold text-red-300 mt-1">
+                  Balance kom — aro ${(computedBudget - Number(user.walletBalance)).toFixed(2)} USD
+                  lagbe. Slots/reward komao ba Deposit koro.
+                </p>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <button
