@@ -7,6 +7,7 @@ import {
   Copy,
   ExternalLink,
   FolderKanban,
+  Loader2,
   Plus,
   RotateCcw,
   Shield,
@@ -231,6 +232,10 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
   const [newPmAddress, setNewPmAddress] = useState('');
   const [newPmQr, setNewPmQr] = useState('');
   const [editingPmId, setEditingPmId] = useState<number | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [confirmDeletePmId, setConfirmDeletePmId] = useState<number | null>(null);
+  const [pmFeedback, setPmFeedback] = useState<{ id: number | null; ok: boolean; msg: string } | null>(null);
+  const [settingsFeedback, setSettingsFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const [notifTitle, setNotifTitle] = useState('');
   const [notifBody, setNotifBody] = useState('');
@@ -435,13 +440,91 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
       const data = await res.json();
       if (!res.ok) {
         setError(data.error || 'Operation failed.');
-        return;
+        return false;
       }
       if (msg) setNotice(msg);
       await loadSection(section);
       onRefreshBootstrap();
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Operation failed.');
+      return false;
+    }
+  };
+
+  // Payment method Delete: the browser confirm dialog does not work inside
+  // the Telegram Mini App webview (no dialog appears), so use inline two-tap confirm.
+  const handleDeletePaymentMethod = async (m: PaymentMethod) => {
+    if (busyKey) return;
+    setBusyKey(`pm-delete-${m.id}`);
+    setPmFeedback(null);
+    try {
+      const ok = await adminMutation(
+        `/api/admin/payment-methods/${m.id}`,
+        'DELETE',
+        undefined,
+        `${m.name} deleted`,
+      );
+      if (ok) {
+        setMethodsList((list) => list.filter((x) => x.id !== m.id));
+        setConfirmDeletePmId(null);
+        if (editingPmId === m.id) setEditingPmId(null);
+        setPmFeedback({ id: null, ok: true, msg: `${m.name} deleted — deposit/withdraw theke chole geche.` });
+      } else {
+        setPmFeedback({ id: m.id, ok: false, msg: `${m.name} delete hoy nai. Uporer error ta dekho, abar try koro.` });
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSavePaymentMethod = async (m: PaymentMethod) => {
+    if (busyKey) return;
+    setBusyKey(`pm-save-${m.id}`);
+    setPmFeedback(null);
+    try {
+      const ok = await adminMutation(
+        `/api/admin/payment-methods/${m.id}`,
+        'PATCH',
+        {
+          name: m.name,
+          type: m.type,
+          accountAddress: m.accountAddress,
+          accountName: m.accountName,
+          qrCodeUrl: m.qrCodeUrl,
+          instructions: m.instructions,
+          supportsDeposit: m.supportsDeposit,
+          supportsWithdraw: m.supportsWithdraw,
+          isEnabled: m.isEnabled,
+          minDeposit: m.minDeposit,
+          minWithdraw: m.minWithdraw,
+          feePercent: m.feePercent,
+        },
+        `${m.name} saved live!`,
+      );
+      setPmFeedback(
+        ok
+          ? { id: m.id, ok: true, msg: `${m.name} saved live!` }
+          : { id: m.id, ok: false, msg: `${m.name} save hoy nai. Uporer error ta dekho, abar try koro.` },
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSaveSettings = async () => {
+    if (busyKey) return;
+    setBusyKey('settings-save');
+    setSettingsFeedback(null);
+    try {
+      const ok = await adminMutation('/api/admin/settings', 'PATCH', settings, 'All settings saved & applied!');
+      setSettingsFeedback(
+        ok
+          ? { ok: true, msg: 'All settings saved & applied live!' }
+          : { ok: false, msg: 'Settings save hoy nai. Uporer error ta dekho, abar try koro.' },
+      );
+    } finally {
+      setBusyKey(null);
     }
   };
 
@@ -1873,6 +1956,11 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
             </button>
           </div>
 
+          {pmFeedback && pmFeedback.id === null && (
+            <div className={`p-3 rounded-xl border text-xs font-semibold ${pmFeedback.ok ? 'border-emerald-400/35 bg-emerald-950/40 text-emerald-200' : 'border-red-400/35 bg-red-950/40 text-red-200'}`}>
+              {pmFeedback.msg}
+            </div>
+          )}
           <div className="space-y-3">
             {methodsList.map((m) => (
               <div key={m.id} className="glass-panel rounded-xl p-4 space-y-2">
@@ -1896,17 +1984,44 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                     >
                       {editingPmId === m.id ? 'Close Edit' : 'Edit'}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (window.confirm(`Delete payment method "${m.name}"? Deposit/withdraw theke eta chole jabe.`)) {
-                          adminMutation(`/api/admin/payment-methods/${m.id}`, 'DELETE', undefined, `${m.name} deleted`);
-                        }
-                      }}
-                      className="min-h-[34px] px-3 rounded-lg border border-red-400/50 bg-red-950/50 text-xs font-semibold text-red-200"
-                    >
-                      Delete
-                    </button>
+                    {confirmDeletePmId === m.id ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={() => handleDeletePaymentMethod(m)}
+                          className="min-h-[34px] px-3 rounded-lg bg-red-600 text-xs font-bold text-white disabled:opacity-60 inline-flex items-center gap-1.5"
+                        >
+                          {busyKey === `pm-delete-${m.id}` ? (
+                            <>
+                              <Loader2 size={13} className="animate-spin" /> Deleting...
+                            </>
+                          ) : (
+                            'Confirm Delete?'
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={() => setConfirmDeletePmId(null)}
+                          className="min-h-[34px] px-3 rounded-lg border border-emerald-500/25 text-xs text-emerald-100 disabled:opacity-60"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyKey !== null}
+                        onClick={() => {
+                          setPmFeedback(null);
+                          setConfirmDeletePmId(m.id);
+                        }}
+                        className="min-h-[34px] px-3 rounded-lg border border-red-400/50 bg-red-950/50 text-xs font-semibold text-red-200 disabled:opacity-60"
+                      >
+                        Delete
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
@@ -1969,7 +2084,20 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
                     </div>
                   ))}
                 </div>
-                <button type="button" onClick={() => adminMutation(`/api/admin/payment-methods/${m.id}`, 'PATCH', { name: m.name, type: m.type, accountAddress: m.accountAddress, accountName: m.accountName, qrCodeUrl: m.qrCodeUrl, instructions: m.instructions, supportsDeposit: m.supportsDeposit, supportsWithdraw: m.supportsWithdraw, isEnabled: m.isEnabled, minDeposit: m.minDeposit, minWithdraw: m.minWithdraw, feePercent: m.feePercent }, `${m.name} saved live!`)} className="min-h-[34px] px-3 rounded-lg gold-gradient-btn text-xs font-semibold">Save Changes</button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" disabled={busyKey !== null} onClick={() => handleSavePaymentMethod(m)} className="min-h-[34px] px-3 rounded-lg gold-gradient-btn text-xs font-semibold disabled:opacity-60 inline-flex items-center gap-1.5">
+                    {busyKey === `pm-save-${m.id}` ? (
+                      <>
+                        <Loader2 size={13} className="animate-spin" /> Saving...
+                      </>
+                    ) : (
+                      'Save Changes'
+                    )}
+                  </button>
+                  {pmFeedback && pmFeedback.id === m.id && (
+                    <span className={`text-[11px] font-semibold ${pmFeedback.ok ? 'text-emerald-300' : 'text-red-300'}`}>{pmFeedback.msg}</span>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -2138,7 +2266,20 @@ export function AdminPanelView({ currentUser, onRefreshBootstrap }: AdminPanelVi
               </div>
             ))}
           </div>
-          <button type="button" onClick={() => adminMutation('/api/admin/settings', 'PATCH', settings, 'All settings saved & applied!')} className="min-h-[42px] px-5 rounded-xl gold-gradient-btn text-xs font-semibold">Save All Settings</button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" disabled={busyKey !== null} onClick={handleSaveSettings} className="min-h-[42px] px-5 rounded-xl gold-gradient-btn text-xs font-semibold disabled:opacity-60 inline-flex items-center gap-2">
+              {busyKey === 'settings-save' ? (
+                <>
+                  <Loader2 size={14} className="animate-spin" /> Saving...
+                </>
+              ) : (
+                'Save All Settings'
+              )}
+            </button>
+            {settingsFeedback && (
+              <span className={`text-xs font-semibold ${settingsFeedback.ok ? 'text-emerald-300' : 'text-red-300'}`}>{settingsFeedback.msg}</span>
+            )}
+          </div>
         </div>
       )}
     </div>
