@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Download, ExternalLink } from 'lucide-react';
 import { safeHref } from '../types';
 
@@ -20,6 +21,65 @@ export function isVideoUrl(url: string, mime?: string): boolean {
   return /\.(mp4|webm|mov)(\?|$)/i.test(url || '');
 }
 
+/** Telegram Mini App webviews ignore <a download> and target="_blank",
+ *  so proof watch/download must go through the Telegram WebApp API
+ *  (downloadFile / openLink) with an ABSOLUTE url. */
+function absoluteUrl(url: string): string {
+  if (url.startsWith('/')) return `${window.location.origin}${url}`;
+  return url;
+}
+
+type TgWebApp = {
+  openLink?: (u: string) => void;
+  downloadFile?: (
+    params: { url: string; file_name: string },
+    callback?: (accepted: boolean) => void,
+  ) => void;
+  isVersionAtLeast?: (v: string) => boolean;
+};
+
+function tgWebApp(): TgWebApp | undefined {
+  return (window as unknown as { Telegram?: { WebApp?: TgWebApp } }).Telegram?.WebApp;
+}
+
+export function openExternal(url: string) {
+  const abs = absoluteUrl(safeHref(url));
+  if (abs.endsWith('#')) return;
+  const tg = tgWebApp();
+  if (tg?.openLink) {
+    tg.openLink(abs);
+    return;
+  }
+  window.open(abs, '_blank', 'noopener,noreferrer');
+}
+
+export function downloadExternal(url: string) {
+  const abs = absoluteUrl(downloadHref(url));
+  if (abs.endsWith('#')) return;
+  const tg = tgWebApp();
+  const fileName = abs.split('/').pop()?.split('?')[0] || 'video.mp4';
+  // Bot API 8.0+ native download prompt inside the Mini App.
+  if (tg?.downloadFile && (!tg.isVersionAtLeast || tg.isVersionAtLeast('8.0'))) {
+    tg.downloadFile({ url: abs, file_name: fileName }, (accepted) => {
+      if (!accepted && tg.openLink) tg.openLink(abs);
+    });
+    return;
+  }
+  if (tg?.openLink) {
+    // Older Telegram: open the download URL in the external browser,
+    // which saves the file (Content-Disposition / ?download=).
+    tg.openLink(abs);
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = abs;
+  a.download = fileName;
+  a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
 /**
  * Full in-app video player + download button.
  * Used for job attachment videos (poster -> worker) and video proof
@@ -32,37 +92,45 @@ export function VideoAttachment({
   url: string;
   label?: string;
 }) {
+  const [loadError, setLoadError] = useState(false);
   if (!url) return null;
   const src = safeHref(url);
   if (src === '#') return null;
   return (
     <div className="space-y-2">
       <p className="text-xs font-semibold text-[#F3D37A]">🎬 {label}</p>
-      <video
-        src={src}
-        controls
-        playsInline
-        preload="metadata"
-        className="w-full max-h-[60vh] rounded-xl border border-[#D4AF37]/30 bg-black object-contain"
-      />
+      {!loadError ? (
+        <video
+          src={src}
+          controls
+          playsInline
+          preload="metadata"
+          onError={() => setLoadError(true)}
+          className="w-full max-h-[60vh] rounded-xl border border-[#D4AF37]/30 bg-black object-contain"
+        />
+      ) : (
+        <p className="text-xs text-amber-200 bg-amber-950/40 border border-amber-400/30 rounded-xl p-3">
+          Video ta ekhane play hocche na (format/device support nai). Niche
+          Download ba Open button chap dile full video dekha/download hobe.
+        </p>
+      )}
       <div className="flex gap-2">
-        <a
-          href={downloadHref(url)}
-          download
+        <button
+          type="button"
+          onClick={() => downloadExternal(url)}
           className="flex-1 min-h-[42px] rounded-xl gold-gradient-btn text-xs font-semibold flex items-center justify-center gap-2"
         >
           <Download size={15} />
           <span>Download Video</span>
-        </a>
-        <a
-          href={src}
-          target="_blank"
-          rel="noopener noreferrer"
+        </button>
+        <button
+          type="button"
+          onClick={() => openExternal(url)}
           className="flex-1 min-h-[42px] rounded-xl border border-emerald-500/25 bg-emerald-950/60 text-xs font-semibold text-emerald-100 flex items-center justify-center gap-2"
         >
           <ExternalLink size={15} />
           <span>Open Full Screen</span>
-        </a>
+        </button>
       </div>
     </div>
   );
@@ -78,6 +146,7 @@ export function MediaAttachment({
   mime?: string;
   label?: string;
 }) {
+  const [loadError, setLoadError] = useState(false);
   if (!url) return null;
   if (isVideoUrl(url, mime)) return <VideoAttachment url={url} label={label} />;
   const src = safeHref(url);
@@ -85,20 +154,37 @@ export function MediaAttachment({
   return (
     <div className="space-y-2">
       <p className="text-xs font-semibold text-[#F3D37A]">{label}</p>
-      <img
-        src={src}
-        alt={label}
-        referrerPolicy="no-referrer"
-        className="w-full max-h-[50vh] rounded-xl border border-emerald-500/20 object-contain bg-black/40"
-      />
-      <a
-        href={downloadHref(url)}
-        download
-        className="min-h-[40px] rounded-xl border border-emerald-500/25 bg-emerald-950/60 text-xs font-semibold text-emerald-100 flex items-center justify-center gap-2"
-      >
-        <Download size={15} />
-        <span>Download</span>
-      </a>
+      {!loadError ? (
+        <img
+          src={src}
+          alt={label}
+          referrerPolicy="no-referrer"
+          onError={() => setLoadError(true)}
+          className="w-full max-h-[50vh] rounded-xl border border-emerald-500/20 object-contain bg-black/40"
+        />
+      ) : (
+        <p className="text-xs text-amber-200 bg-amber-950/40 border border-amber-400/30 rounded-xl p-3">
+          Proof image ta load hocche na. Niche Open button chap diye dekho.
+        </p>
+      )}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => downloadExternal(url)}
+          className="flex-1 min-h-[40px] rounded-xl border border-emerald-500/25 bg-emerald-950/60 text-xs font-semibold text-emerald-100 flex items-center justify-center gap-2"
+        >
+          <Download size={15} />
+          <span>Download</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => openExternal(url)}
+          className="flex-1 min-h-[40px] rounded-xl border border-emerald-500/25 bg-emerald-950/60 text-xs font-semibold text-emerald-100 flex items-center justify-center gap-2"
+        >
+          <ExternalLink size={15} />
+          <span>Open Proof</span>
+        </button>
+      </div>
     </div>
   );
 }

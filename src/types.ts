@@ -320,8 +320,12 @@ export function safeHref(url: string | undefined | null): string {
   if (trimmed.startsWith('#')) return trimmed;
   // Same-origin uploaded files (job video attachments / proof media)
   if (trimmed.startsWith('/api/uploads/')) return trimmed;
+  // Bare domains typed by posters/admins (tiktok.com/@x) still open.
+  const candidate = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/|$)/i.test(trimmed)
+    ? `https://${trimmed}`
+    : trimmed;
   try {
-    const parsed = new URL(trimmed);
+    const parsed = new URL(candidate);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
       return parsed.toString();
     }

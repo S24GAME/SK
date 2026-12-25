@@ -14,7 +14,7 @@ import {
 import { authFetch } from '../lib/supabase';
 import { safeHref, type SubmissionItem, type TaskItem } from '../types';
 import { PlatformIcon } from './PlatformIcon';
-import { MediaAttachment, VideoAttachment } from './VideoAttachment';
+import { MediaAttachment, VideoAttachment, openExternal } from './VideoAttachment';
 import { SuccessPopup, type PopupState } from './SuccessPopup';
 
 interface TaskExecutionModalProps {
@@ -105,20 +105,7 @@ export function TaskExecutionModal({
         setError(data.error || 'Could not start task.');
         return;
       }
-      const target = safeHref(task.targetUrl);
-      if (target !== '#') {
-        const tg = (window as unknown as { Telegram?: { WebApp?: { openLink?: (u: string) => void } } })
-          .Telegram?.WebApp;
-        if (tg?.openLink) {
-          tg.openLink(target);
-        } else {
-          const anchor = document.createElement('a');
-          anchor.href = target;
-          anchor.target = '_blank';
-          anchor.rel = 'noopener noreferrer';
-          anchor.click();
-        }
-      }
+      if (safeHref(task.targetUrl) !== '#') openExternal(task.targetUrl);
       setCountdown(Math.min(10, Math.max(2, continueDelaySeconds)));
       setStep('opened');
     } catch (err) {
@@ -333,7 +320,7 @@ export function TaskExecutionModal({
               className="w-full min-h-[48px] gold-gradient-btn font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-transform active:scale-[0.99] whitespace-nowrap shrink-0"
             >
               {busy ? <Loader2 size={18} className="animate-spin" /> : <ExternalLink size={18} />}
-              <span>Open Task</span>
+              <span>{safeHref(task.targetUrl) !== '#' ? 'Open Site / Task' : 'Start Task'}</span>
             </button>
           </div>
         )}
@@ -369,15 +356,14 @@ export function TaskExecutionModal({
             )}
             <div className="flex flex-col sm:flex-row gap-3">
               {task.targetUrl && (
-              <a
-                href={safeHref(task.targetUrl)}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={() => openExternal(task.targetUrl)}
                 className="flex-1 min-h-[44px] rounded-xl border border-emerald-500/25 bg-emerald-950/60 text-emerald-100 text-sm font-medium flex items-center justify-center gap-2 hover:bg-emerald-900/40 whitespace-nowrap shrink-0"
               >
                 <ExternalLink size={16} />
-                <span>Re-open Task Link</span>
-              </a>
+                <span>Re-open Site / Task</span>
+              </button>
               )}
 
               <button
